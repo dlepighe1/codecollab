@@ -1,20 +1,30 @@
-// Redis service with InMemoryStore fallback
+// Storage layer: Store interface with Upstash (REST) and in-memory implementations.
+import { Redis } from '@upstash/redis';
+import { logger } from '../lib/logger';
 
 export const isRedisConfigured =
     !!process.env.UPSTASH_REDIS_REST_URL && !!process.env.UPSTASH_REDIS_REST_TOKEN;
 
-export class InMemoryStore {
+export interface Store {
+    connect(): Promise<void>;
+    exists(key: string): Promise<number>;
+    hSet(key: string, fieldOrObject: string | Record<string, string>, value?: string): Promise<number>;
+    hGet(key: string, field: string): Promise<string | null>;
+    hGetAll(key: string): Promise<Record<string, string>>;
+    hDel(key: string, field: string): Promise<number>;
+    hLen(key: string): Promise<number>;
+    del(key: string): Promise<number>;
+    sAdd(key: string, member: string): Promise<number>;
+    sMembers(key: string): Promise<string[]>;
+    sRem(key: string, member: string): Promise<number>;
+}
+
+export class InMemoryStore implements Store {
     private hashes: Map<string, Map<string, string>> = new Map();
     private sets: Map<string, Set<string>> = new Map();
     private strings: Map<string, string> = new Map();
 
-    async connect(): Promise<void> {
-        console.log('Using InMemoryStore (no Redis configured)');
-    }
-
-    on(_event: string, _handler: (...args: any[]) => void): void {
-        // no-op: InMemoryStore has no connection events
-    }
+    async connect(): Promise<void> {}
 
     async exists(key: string): Promise<number> {
         const hasHash = this.hashes.has(key);
@@ -89,4 +99,57 @@ export class InMemoryStore {
         if (!set) return 0;
         return set.delete(member) ? 1 : 0;
     }
+}
+
+export class UpstashStore implements Store {
+    private redis: Redis;
+
+    constructor() {
+        this.redis = new Redis({
+            url: process.env.UPSTASH_REDIS_REST_URL!,
+            token: process.env.UPSTASH_REDIS_REST_TOKEN!,
+            // Server code JSON.parses stored values itself — keep raw strings.
+            automaticDeserialization: false,
+        });
+    }
+
+    async connect(): Promise<void> { await this.redis.ping(); }
+    async exists(key: string): Promise<number> { return this.redis.exists(key); }
+
+    async hSet(key: string, fieldOrObject: string | Record<string, string>, value?: string): Promise<number> {
+        const obj = typeof fieldOrObject === 'object' ? fieldOrObject : { [fieldOrObject]: value ?? '' };
+        return this.redis.hset(key, obj);
+    }
+
+    async hGet(key: string, field: string): Promise<string | null> {
+        return (await this.redis.hget(key, field)) as string | null;
+    }
+
+    async hGetAll(key: string): Promise<Record<string, string>> {
+        return ((await this.redis.hgetall(key)) ?? {}) as Record<string, string>;
+    }
+
+    async hDel(key: string, field: string): Promise<number> { return this.redis.hdel(key, field); }
+    async hLen(key: string): Promise<number> { return this.redis.hlen(key); }
+    async del(key: string): Promise<number> { return this.redis.del(key); }
+    async sAdd(key: string, member: string): Promise<number> { return this.redis.sadd(key, member); }
+    async sMembers(key: string): Promise<string[]> { return (await this.redis.smembers(key)) as string[]; }
+    async sRem(key: string, member: string): Promise<number> { return this.redis.srem(key, member); }
+}
+
+export async function createStore(): Promise<Store> {
+    if (isRedisConfigured) {
+        try {
+            const store = new UpstashStore();
+            await store.connect();
+            logger.info('Connected to Upstash Redis (REST)');
+            return store;
+        } catch (err) {
+            logger.error({ err }, 'Upstash connection failed — falling back to InMemoryStore');
+        }
+    }
+    const mem = new InMemoryStore();
+    await mem.connect();
+    logger.info('Using InMemoryStore (no Redis configured)');
+    return mem;
 }
