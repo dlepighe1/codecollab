@@ -17,6 +17,8 @@ export interface Store {
     sAdd(key: string, member: string): Promise<number>;
     sMembers(key: string): Promise<string[]>;
     sRem(key: string, member: string): Promise<number>;
+    incr(key: string): Promise<number>;
+    expire(key: string, seconds: number): Promise<number>;
 }
 
 export class InMemoryStore implements Store {
@@ -99,6 +101,29 @@ export class InMemoryStore implements Store {
         if (!set) return 0;
         return set.delete(member) ? 1 : 0;
     }
+
+    private expiries: Map<string, number> = new Map();
+
+    // In-memory expiry is a timestamp check on access — good enough for dev.
+    private evictIfExpired(key: string): void {
+        const exp = this.expiries.get(key);
+        if (exp !== undefined && Date.now() > exp) {
+            this.strings.delete(key);
+            this.expiries.delete(key);
+        }
+    }
+
+    async incr(key: string): Promise<number> {
+        this.evictIfExpired(key);
+        const next = (Number(this.strings.get(key)) || 0) + 1;
+        this.strings.set(key, String(next));
+        return next;
+    }
+
+    async expire(key: string, seconds: number): Promise<number> {
+        this.expiries.set(key, Date.now() + seconds * 1000);
+        return 1;
+    }
 }
 
 export class UpstashStore implements Store {
@@ -135,6 +160,8 @@ export class UpstashStore implements Store {
     async sAdd(key: string, member: string): Promise<number> { return this.redis.sadd(key, member); }
     async sMembers(key: string): Promise<string[]> { return (await this.redis.smembers(key)) as string[]; }
     async sRem(key: string, member: string): Promise<number> { return this.redis.srem(key, member); }
+    async incr(key: string): Promise<number> { return this.redis.incr(key); }
+    async expire(key: string, seconds: number): Promise<number> { return this.redis.expire(key, seconds); }
 }
 
 export async function createStore(): Promise<Store> {

@@ -26,6 +26,18 @@ describe('InMemoryStore', () => {
         expect(await s.exists('k')).toBe(0);
     });
 
+    it('incr counts up from zero', async () => {
+        const s = make();
+        expect(await s.incr('counter')).toBe(1);
+        expect(await s.incr('counter')).toBe(2);
+    });
+
+    it('expire is accepted (no-op semantics acceptable in memory)', async () => {
+        const s = make();
+        await s.incr('counter');
+        await expect(s.expire('counter', 60)).resolves.toBeDefined();
+    });
+
     it('set operations work', async () => {
         const s = make();
         expect(await s.sAdd('set', 'm1')).toBe(1);
