@@ -178,7 +178,7 @@ export function registerRoomHandlers(io: Server, socket: Socket, store: Store, e
             ack?.({ stdout: '', stderr: 'Rate limit reached — wait a few seconds and try again.', exitCode: 1 });
             return;
         }
-        if (!(await consumeDailyQuota(store, userId, EXEC_DAILY_LIMIT))) {
+        if (!(await consumeDailyQuota(store, 'exec', userId, EXEC_DAILY_LIMIT))) {
             ack?.({ stdout: '', stderr: `Daily execution quota reached (${EXEC_DAILY_LIMIT}/day). Resets at midnight UTC.`, exitCode: 1 });
             return;
         }
