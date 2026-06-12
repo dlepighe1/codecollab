@@ -11,7 +11,7 @@ export interface PistonResult {
     exitCode: number;
 }
 
-const PISTON_API_URL = process.env.VITE_PISTON_API_URL || 'https://emkc.org/api/v2/piston';
+const PISTON_API_URL = process.env.PISTON_API_URL || 'https://emkc.org/api/v2/piston';
 
 export async function executeCode(options: PistonExecuteOptions): Promise<PistonResult> {
     const controller = new AbortController();
