@@ -4,6 +4,7 @@ import { Server } from 'socket.io';
 import cors from 'cors';
 import { WebSocketServer } from 'ws';
 import { createStore } from './services/redis';
+import { createExecutor } from './services/executor';
 import { authenticateSocket } from './auth';
 import { registerRoomHandlers } from './rooms';
 import { createCollabServer } from './collab';
@@ -25,6 +26,7 @@ const io = new Server(server, {
 });
 
 const store = await createStore();
+const executor = createExecutor();
 const hocuspocus = createCollabServer(store);
 
 // Hocuspocus shares the HTTP server: /collaboration upgrades go to it,
@@ -42,7 +44,7 @@ server.on('upgrade', (request, socket, head) => {
 io.use(authenticateSocket);
 io.on('connection', (socket) => {
     logger.info({ userId: socket.data.userId, socketId: socket.id }, 'socket connected');
-    registerRoomHandlers(io, socket, store);
+    registerRoomHandlers(io, socket, store, executor);
 });
 
 const PORT = process.env.PORT || 3001;

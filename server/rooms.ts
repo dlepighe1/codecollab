@@ -6,10 +6,13 @@ import { addNodeToTree, deleteNodeFromTree, updateNodeInTree } from './helpers/t
 import { templateKeyFor, LANGUAGE_TEMPLATES } from './templates';
 import { TokenBucket } from './lib/rateLimit';
 import { logger } from './lib/logger';
+import { consumeDailyQuota } from './lib/quota';
+import type { CodeExecutor } from './services/executor';
 
 const executeLimiter = new TokenBucket(5, 5 / 60); // 5 runs burst, refills at 5/min per user
+const EXEC_DAILY_LIMIT = Number(process.env.EXEC_DAILY_LIMIT) || 50;
 
-export function registerRoomHandlers(io: Server, socket: Socket, store: Store) {
+export function registerRoomHandlers(io: Server, socket: Socket, store: Store, executor: CodeExecutor) {
     const userId = socket.data.userId as string;
     const userName = socket.data.userName as string;
     const log = logger.child({ userId, socketId: socket.id });
@@ -175,10 +178,12 @@ export function registerRoomHandlers(io: Server, socket: Socket, store: Store) {
             ack?.({ stdout: '', stderr: 'Rate limit reached — wait a few seconds and try again.', exitCode: 1 });
             return;
         }
+        if (!(await consumeDailyQuota(store, userId, EXEC_DAILY_LIMIT))) {
+            ack?.({ stdout: '', stderr: `Daily execution quota reached (${EXEC_DAILY_LIMIT}/day). Resets at midnight UTC.`, exitCode: 1 });
+            return;
+        }
         try {
-            const { executeCode } = await import('./services/piston.js');
-            const result = await executeCode({ language, code });
-            ack?.(result);
+            ack?.(await executor.execute({ language, code }));
         } catch (err) {
             log.error({ err, roomId, language }, 'execute-code failed');
             ack?.({ stdout: '', stderr: (err as Error).message, exitCode: 1 });
