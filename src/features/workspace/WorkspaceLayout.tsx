@@ -42,6 +42,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
     const [remoteCursors, setRemoteCursors] = useState<RemoteCursor[]>([]);
     const [participants, setParticipants] = useState<User[]>([]);
     const [hostId, setHostId] = useState<string | null>(null);
+    const [collabReady, setCollabReady] = useState(false);
 
     const [currentSessionName, setCurrentSessionName] = useState(sessionName);
     const [activeTab, setActiveTab] = useState<'editor' | 'whiteboard'>('editor');
@@ -110,7 +111,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
         { key: 'F', ctrlKey: true, shiftKey: true, action: () => setFabEnabled(prev => !prev) },
     ]);
 
-    const { ydoc, provider } = useCollaboration(roomId, user?.name || 'Anonymous');
+    const { ydoc, provider } = useCollaboration(roomId, user?.id, collabReady);
 
     const getYText = (fileId: string) => ydoc.getText(`file:${fileId}`);
 
@@ -135,7 +136,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
     useEffect(() => {
         if (socket && isConnected) {
             updateUserStatus(roomId, 'active');
-            socket.emit('user:presence-update', { roomId, userId: user?.id, activeTab });
+            socket.emit('user:presence-update', { roomId, activeTab });
         }
     }, [activeTab, socket, isConnected, roomId, user]);
 
@@ -196,6 +197,8 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
                 }
             }
             if (initialParticipants) setParticipants(initialParticipants);
+            // Membership is now registered server-side — safe to connect Hocuspocus.
+            setCollabReady(true);
         };
         const onRoomConfig = (config: { language?: string; name?: string; hostId?: string }) => {
             if (config.language) setCurrentLanguage(config.language);
