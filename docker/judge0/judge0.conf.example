@@ -1,0 +1,7 @@
+# Copy to judge0.conf and set strong random values.
+REDIS_PASSWORD=change-me-redis
+POSTGRES_PASSWORD=change-me-postgres
+POSTGRES_USER=judge0
+POSTGRES_DB=judge0
+# Optional: require this token in the X-Auth-Token header (then set JUDGE0_API_KEY to match)
+# AUTHN_TOKEN=

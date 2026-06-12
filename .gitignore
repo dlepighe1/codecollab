@@ -12,6 +12,7 @@ dist
 dist-ssr
 *.local
 .env
+docker/judge0/judge0.conf
 
 # Editor directories and files
 .vscode/*
