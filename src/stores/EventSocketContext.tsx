@@ -2,8 +2,10 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuth } from '../features/auth/hooks/useAuth';
+import { getAuthToken } from '../features/auth/tokenBridge';
+import { isClerkConfigured } from '../lib/clerk';
 
-const SOCKET_URL = 'http://localhost:3001';
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:3001';
 
 interface SocketContextType {
   socket: Socket | null;
@@ -25,14 +27,20 @@ export const SocketProvider = ({ children }: { children?: React.ReactNode }) => 
   const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
+    if (!user) return; // no socket until authenticated
+
     const newSocket = io(SOCKET_URL, {
       autoConnect: false,
       transports: ['websocket', 'polling'],
       withCredentials: true,
-      query: {
-        userId: user?.id,
-        userName: user?.name,
-      }
+      // Called on every (re)connect attempt — token stays fresh.
+      auth: (cb) => {
+        if (isClerkConfigured) {
+          getAuthToken().then((token) => cb({ token }));
+        } else {
+          cb({ devUser: { id: user.id, name: user.name } });
+        }
+      },
     });
 
     newSocket.on('connect', () => {
@@ -46,7 +54,7 @@ export const SocketProvider = ({ children }: { children?: React.ReactNode }) => 
     });
 
     newSocket.on('connect_error', (err) => {
-       console.warn("Socket connection failed. Ensure server.js is running.", err.message);
+      console.warn('Socket connection failed:', err.message);
     });
 
     setSocket(newSocket);
@@ -81,27 +89,29 @@ export const SocketProvider = ({ children }: { children?: React.ReactNode }) => 
     }
   };
 
+  // Identity is taken from the verified socket handshake server-side —
+  // none of these emits carry a userId anymore.
   const pauseRoom = (roomId: string) => {
-    if (socket && isConnected && user?.id) {
-        socket.emit('pause-room', { roomId, userId: user.id });
+    if (socket && isConnected) {
+        socket.emit('pause-room', { roomId });
     }
   };
 
   const getUserSessions = () => {
-      if (socket && isConnected && user?.id) {
-          socket.emit('get-user-rooms', { userId: user.id });
+      if (socket && isConnected) {
+          socket.emit('get-user-rooms');
       }
   };
 
   const deleteSession = (roomId: string) => {
-      if (socket && isConnected && user?.id) {
-          socket.emit('delete-room', { roomId, userId: user.id });
+      if (socket && isConnected) {
+          socket.emit('delete-room', { roomId });
       }
   };
 
   const updateUserStatus = (roomId: string, status: 'active' | 'away') => {
-      if (socket && isConnected && user?.id) {
-          socket.emit('user:status-change', { roomId, userId: user.id, status });
+      if (socket && isConnected) {
+          socket.emit('user:status-change', { roomId, status });
       }
   };
 
