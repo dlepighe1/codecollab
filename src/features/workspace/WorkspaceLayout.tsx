@@ -302,9 +302,6 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
         setCursorPosition(pos);
     };
 
-    const cleanPistonOutput = (text: string) =>
-        text.replace(/\/piston\/jobs\/[a-f0-9-]+\/file\d+\.code:(\d+)/g, 'Error on line $1');
-
     const emitLine = (type: TerminalLine['type'], text: string) => {
         const line: TerminalLine = { type, text };
         setTerminalOutput(prev => [...prev, line]);
@@ -330,7 +327,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
 
         const result = await new Promise<{ stdout: string; stderr: string; exitCode: number }>((resolve) => {
             const timeout = setTimeout(() => resolve({ stdout: '', stderr: 'Execution timed out after 35 seconds.', exitCode: 1 }), 35000);
-            socket.emit('execute-code', { roomId, language: config.piston, code }, (res: { stdout: string; stderr: string; exitCode: number }) => {
+            socket.emit('execute-code', { roomId, language: config.runtime, code }, (res: { stdout: string; stderr: string; exitCode: number }) => {
                 clearTimeout(timeout);
                 resolve(res);
             });
@@ -338,7 +335,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
         const duration = ((performance.now() - startTime) / 1000).toFixed(3);
 
         if (result.stdout) emitLine('stdout', result.stdout);
-        if (result.stderr) emitLine('stderr', cleanPistonOutput(result.stderr));
+        if (result.stderr) emitLine('stderr', result.stderr);
         if (!result.stdout && !result.stderr) emitLine('info', 'Program finished with no output.');
         if (executionMeta) emitLine('system', `[Done] exited in ${duration}s`);
 
