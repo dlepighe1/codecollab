@@ -1,0 +1,114 @@
+# Judge0 CE — one-paste VPS setup (Hetzner/DigitalOcean/any Ubuntu 24.04 x86 VM)
+#
+# Usage (Hetzner): Create Server → Image: Ubuntu 24.04 → Type: CX23 →
+#   paste this whole file into the "Cloud config" (user data) box → add your SSH key → Create.
+#
+# What it does, unattended (~8 min incl. reboot + image pull):
+#   1. Installs Docker
+#   2. Generates random Postgres/Redis passwords and an API auth token
+#   3. Enables cgroup v1 (required by Judge0 1.13.1's isolate sandbox) and reboots
+#   4. Firewalls everything except SSH and 2358
+#   5. Starts Judge0 on boot via systemd
+#
+# Afterwards:
+#   ssh root@<server-ip> 'grep AUTHN_TOKEN /opt/judge0/judge0.conf'   # copy the token
+#   curl -H "X-Auth-Token: <token>" http://<server-ip>:2358/languages  # verify
+#   Then in the app's .env / Render env vars:
+#     JUDGE0_API_URL=http://<server-ip>:2358
+#     JUDGE0_API_KEY=<token>
+#
+# Hardening later: restrict port 2358 to your app server's outbound IPs
+# (Hetzner Cloud Firewall), and put Caddy in front for HTTPS.
+#cloud-config
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - ufw
+
+write_files:
+  - path: /opt/judge0/docker-compose.yml
+    permissions: '0644'
+    content: |
+      x-logging: &default-logging
+        logging:
+          driver: json-file
+          options: { max-size: "100m" }
+
+      services:
+        server:
+          image: judge0/judge0:1.13.1
+          volumes:
+            - ./judge0.conf:/judge0.conf:ro
+          ports:
+            - "2358:2358"
+          privileged: true
+          restart: always
+          <<: *default-logging
+
+        workers:
+          image: judge0/judge0:1.13.1
+          command: ["./scripts/workers"]
+          volumes:
+            - ./judge0.conf:/judge0.conf:ro
+          privileged: true
+          restart: always
+          <<: *default-logging
+
+        db:
+          image: postgres:16.2
+          env_file: judge0.conf
+          volumes:
+            - judge0-db:/var/lib/postgresql/data/
+          restart: always
+          <<: *default-logging
+
+        redis:
+          image: redis:7.2.4
+          command: ["bash", "-c", "docker-entrypoint.sh --appendonly no --requirepass \"$$REDIS_PASSWORD\""]
+          env_file: judge0.conf
+          restart: always
+          <<: *default-logging
+
+      volumes:
+        judge0-db:
+
+  - path: /etc/systemd/system/judge0.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Judge0 CE stack
+      After=docker.service network-online.target
+      Requires=docker.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      WorkingDirectory=/opt/judge0
+      ExecStart=/usr/bin/docker compose up -d
+      ExecStop=/usr/bin/docker compose down
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - curl -fsSL https://get.docker.com | sh
+  - |
+    cat > /opt/judge0/judge0.conf <<EOF
+    REDIS_PASSWORD=$(openssl rand -hex 24)
+    POSTGRES_PASSWORD=$(openssl rand -hex 24)
+    POSTGRES_USER=judge0
+    POSTGRES_DB=judge0
+    AUTHN_HEADER=X-Auth-Token
+    AUTHN_TOKEN=$(openssl rand -hex 24)
+    EOF
+  - chmod 600 /opt/judge0/judge0.conf
+  # Judge0 1.13.1's isolate sandbox needs cgroup v1
+  - sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT="/GRUB_CMDLINE_LINUX_DEFAULT="systemd.unified_cgroup_hierarchy=0 /' /etc/default/grub
+  - update-grub
+  - ufw allow OpenSSH
+  - ufw allow 2358/tcp
+  - ufw --force enable
+  - systemctl daemon-reload
+  - systemctl enable judge0.service
+  - reboot
