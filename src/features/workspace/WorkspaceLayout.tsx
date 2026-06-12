@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 
 import { addNodeToTree, removeNodeFromTree, updateNodeInTree, findNode } from './helpers/tree';
-import { executeCode } from '../../lib/piston';
 import { getUserColor } from './helpers/colors';
 import ToastContainer from './components/ToastContainer';
 import StatusBar from './components/StatusBar';
@@ -289,7 +288,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
         setToasts(prev => [...prev, { id, message, type }]);
         setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 3000);
     };
-    useEffect(() => { setTerminalOutput([{ type: 'info', text: `Connected to Piston Runtime (${currentLanguage})...` }]); }, [currentLanguage]);
+    useEffect(() => { setTerminalOutput([{ type: 'info', text: `Runtime ready (${currentLanguage}).` }]); }, [currentLanguage]);
 
     const activeFile = findNode(files, activeFileId);
     const secondaryFile = findNode(files, secondaryFileId || '');
@@ -314,6 +313,10 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
 
     const handleRunCode = async (targetFile: FileNode | null | undefined) => {
         if (!targetFile || targetFile.type === 'folder') return;
+        if (!socket || !isConnected) {
+            emitLine('stderr', 'Not connected to the server.');
+            return;
+        }
         setIsRunning(true);
         if (!isConsoleOpen) setIsConsoleOpen(true);
         setTerminalOutput([]);
@@ -322,12 +325,21 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
 
         if (executionMeta) emitLine('system', `[Running] ${targetFile.name}...`);
 
-        const result = await executeCode(config.piston, targetFile.content || '');
+        // Yjs is the source of truth for content; tree content is a legacy fallback.
+        const code = getYText(targetFile.id).toString() || targetFile.content || '';
+
+        const result = await new Promise<{ stdout: string; stderr: string; exitCode: number }>((resolve) => {
+            const timeout = setTimeout(() => resolve({ stdout: '', stderr: 'Execution timed out after 35 seconds.', exitCode: 1 }), 35000);
+            socket.emit('execute-code', { roomId, language: config.piston, code }, (res: { stdout: string; stderr: string; exitCode: number }) => {
+                clearTimeout(timeout);
+                resolve(res);
+            });
+        });
         const duration = ((performance.now() - startTime) / 1000).toFixed(3);
 
-        if (result.output) emitLine('stdout', result.output);
-        if (result.error) emitLine('stderr', cleanPistonOutput(result.error));
-        if (!result.output && !result.error) emitLine('info', 'Program finished with no output.');
+        if (result.stdout) emitLine('stdout', result.stdout);
+        if (result.stderr) emitLine('stderr', cleanPistonOutput(result.stderr));
+        if (!result.stdout && !result.stderr) emitLine('info', 'Program finished with no output.');
         if (executionMeta) emitLine('system', `[Done] exited in ${duration}s`);
 
         setIsRunning(false);
@@ -358,7 +370,8 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
         } else if (action === 'Download') {
             const file = findNode(files, fileId);
             if (file && file.type === 'file') {
-                const blob = new Blob([file.content || ''], { type: 'text/plain' });
+                // Content lives in the Y.Doc now; tree content is a legacy fallback.
+                const blob = new Blob([getYText(fileId).toString() || file.content || ''], { type: 'text/plain' });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a'); a.href = url; a.download = file.name; a.click();
             }
