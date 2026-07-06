@@ -4,8 +4,8 @@ import { useAuth } from '../auth/hooks/useAuth';
 import { useSocket } from '../../stores/EventSocketContext';
 import { useNavigate } from 'react-router-dom';
 import { Clock, Zap, ArrowRight, Terminal, Users, Play, Code, MessageSquare, X, LogIn, Plus, ArrowLeft, Rocket, ChevronDown, Check, Loader2, AlertCircle } from 'lucide-react';
-import { MOCK_NEWS } from '../../constants';
 import { Room } from '../../types';
+import { isClerkConfigured } from '../../lib/clerk';
 import { THEME_STYLES } from './constants/themeStyles';
 import { GlassCard } from './components/GlassCard';
 import { StatBadge } from './components/StatBadge';
@@ -14,11 +14,18 @@ import { CollabChoiceModal } from './modals/CollabChoiceModal';
 import { JoinSessionModal } from './modals/JoinSessionModal';
 import { SessionSetupModal } from './modals/SessionSetupModal';
 import { ComingSoonModal } from './modals/ComingSoonModal';
+import { useDashboardData } from './useDashboardData';
 
 export const Dashboard = () => {
-    const { user } = useAuth();
+    const { user, isDevMode } = useAuth();
     const { socket, getUserSessions, checkRoomExists } = useSocket();
     const navigate = useNavigate();
+
+    // Real Clerk session = live data from /api/*; dev mode = devMocks.
+    // Fail-safe: anything that isn't explicitly dev mode is treated as live,
+    // so a real user can never see mock numbers.
+    const live = !isDevMode || isClerkConfigured;
+    const { timeCodedLabel, streakLabel, weeklyGoalCurrent, weeklyGoalTarget, weeklyGoalPercent, news } = useDashboardData(live);
 
     // States for Modals
     const [setupMode, setSetupMode] = useState<string | null>(null); // 'Playground' | 'Interview'
@@ -131,8 +138,8 @@ export const Dashboard = () => {
                         </div>
 
                         <div className="flex items-center gap-3">
-                            <StatBadge icon={<Clock />} label="Time Coded" value="12h 4m" color="bg-blue-500 text-blue-400" styles={styles} />
-                            <StatBadge icon={<Zap />} label="Streak" value="5 Days" color="bg-amber-500 text-amber-400" styles={styles} />
+                            <StatBadge icon={<Clock />} label="Time Coded" value={timeCodedLabel} color="bg-blue-500 text-blue-400" styles={styles} />
+                            <StatBadge icon={<Zap />} label="Streak" value={streakLabel} color="bg-amber-500 text-amber-400" styles={styles} />
                         </div>
                     </div>
 
@@ -246,12 +253,12 @@ export const Dashboard = () => {
                                     </div>
 
                                     <div className="flex items-end gap-2 mb-2">
-                                        <span className={`text-5xl font-bold tracking-tight ${styles.heading}`}>12</span>
-                                        <span className={`mb-2 font-medium ${styles.subtext}`}>/ 20 problems</span>
+                                        <span className={`text-5xl font-bold tracking-tight ${styles.heading}`}>{weeklyGoalCurrent}</span>
+                                        <span className={`mb-2 font-medium ${styles.subtext}`}>/ {weeklyGoalTarget} problems</span>
                                     </div>
 
                                     <div className={`w-full h-3 rounded-full overflow-hidden shadow-inner ${theme === 'BlueSky' ? 'bg-slate-200' : 'bg-slate-800'}`}>
-                                        <div className={`bg-gradient-to-r ${styles.hoverGradient} h-full rounded-full shadow-[0_0_15px_rgba(59,130,246,0.5)]`} style={{ width: '60%' }}></div>
+                                        <div className={`bg-gradient-to-r ${styles.hoverGradient} h-full rounded-full shadow-[0_0_15px_rgba(59,130,246,0.5)]`} style={{ width: `${weeklyGoalPercent}%` }}></div>
                                     </div>
                                     <p className={`text-xs mt-4 text-center ${styles.subtext}`}>Keep it up! You're in the top 10% this week.</p>
                                 </div>
@@ -261,13 +268,13 @@ export const Dashboard = () => {
                              <div>
                                 <h3 className={`text-lg font-bold mb-4 px-2 ${styles.heading}`}>Community Updates</h3>
                                 <div className="space-y-4">
-                                    {MOCK_NEWS.map(news => (
-                                        <GlassCard key={news.id} className="!p-4 hover:bg-white/5 transition" styles={styles}>
+                                    {news.map(item => (
+                                        <GlassCard key={item.id} className="!p-4 hover:bg-white/5 transition" styles={styles}>
                                             <div className="flex gap-3">
                                                 <div className="mt-1.5 min-w-[6px] h-1.5 bg-blue-400 rounded-full shadow-[0_0_8px_#60a5fa]"></div>
                                                 <div>
-                                                    <h4 className={`font-bold text-sm leading-tight mb-1 ${styles.heading}`}>{news.title}</h4>
-                                                    <p className={`text-xs leading-relaxed ${styles.subtext}`}>{news.desc}</p>
+                                                    <h4 className={`font-bold text-sm leading-tight mb-1 ${styles.heading}`}>{item.title}</h4>
+                                                    <p className={`text-xs leading-relaxed ${styles.subtext}`}>{item.desc}</p>
                                                 </div>
                                             </div>
                                         </GlassCard>

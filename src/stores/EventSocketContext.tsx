@@ -38,7 +38,8 @@ export const SocketProvider = ({ children }: { children?: React.ReactNode }) => 
         if (isClerkConfigured) {
           getAuthToken().then((token) => cb({ token }));
         } else {
-          cb({ devUser: { id: user.id, name: user.name } });
+          const plan = localStorage.getItem('codecollab_dev_plan') || 'pro';
+          cb({ devUser: { id: user.id, name: user.name, plan } });
         }
       },
     });

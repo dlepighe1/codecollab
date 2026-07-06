@@ -7,12 +7,13 @@ import { templateKeyFor, LANGUAGE_TEMPLATES } from './templates';
 import { TokenBucket } from './lib/rateLimit';
 import { logger } from './lib/logger';
 import { consumeDailyQuota } from './lib/quota';
+import { entitlementsFor } from './lib/entitlements';
 import type { CodeExecutor } from './services/executor';
+import type { ProfileRepo } from './services/profileRepo';
 
 const executeLimiter = new TokenBucket(5, 5 / 60); // 5 runs burst, refills at 5/min per user
-const EXEC_DAILY_LIMIT = Number(process.env.EXEC_DAILY_LIMIT) || 50;
 
-export function registerRoomHandlers(io: Server, socket: Socket, store: Store, executor: CodeExecutor) {
+export function registerRoomHandlers(io: Server, socket: Socket, store: Store, executor: CodeExecutor, profileRepo: ProfileRepo) {
     const userId = socket.data.userId as string;
     const userName = socket.data.userName as string;
     const log = logger.child({ userId, socketId: socket.id });
@@ -178,12 +179,15 @@ export function registerRoomHandlers(io: Server, socket: Socket, store: Store, e
             ack?.({ stdout: '', stderr: 'Rate limit reached — wait a few seconds and try again.', exitCode: 1 });
             return;
         }
-        if (!(await consumeDailyQuota(store, 'exec', userId, EXEC_DAILY_LIMIT))) {
-            ack?.({ stdout: '', stderr: `Daily execution quota reached (${EXEC_DAILY_LIMIT}/day). Resets at midnight UTC.`, exitCode: 1 });
+        const limit = entitlementsFor(socket.data.plan).execDailyLimit;
+        if (!(await consumeDailyQuota(store, 'exec', userId, limit))) {
+            ack?.({ stdout: '', stderr: `Daily execution quota reached (${limit}/day for your plan). Resets at midnight UTC.`, exitCode: 1 });
             return;
         }
         try {
-            ack?.(await executor.execute({ language, code }));
+            const result = await executor.execute({ language, code });
+            ack?.(result);
+            profileRepo.incrementUsage(userId, { runs: 1 }).catch(err => log.warn({ err }, 'usage runs failed'));
         } catch (err) {
             log.error({ err, roomId, language }, 'execute-code failed');
             ack?.({ stdout: '', stderr: (err as Error).message, exitCode: 1 });
@@ -250,5 +254,13 @@ export function registerRoomHandlers(io: Server, socket: Socket, store: Store, e
                 }
             } catch (err) { log.error({ err, roomId }, 'disconnect cleanup failed'); }
         }
+    });
+
+    // Separate from 'disconnecting' (per-room cleanup): this is per-socket accounting and must run exactly once per socket.
+    socket.on('disconnect', () => {
+        const connectedAt = socket.data.connectedAt as number | undefined;
+        if (!connectedAt) return;
+        const minutes = Math.round((Date.now() - connectedAt) / 60000);
+        if (minutes > 0) profileRepo.incrementUsage(userId, { activeMinutes: minutes }).catch(err => log.warn({ err }, 'usage activeMinutes failed'));
     });
 }

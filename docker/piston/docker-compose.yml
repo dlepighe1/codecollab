@@ -1,0 +1,32 @@
+# Self-hosted Piston — a single-container code execution engine.
+# Run from this directory:
+#   docker compose up -d
+#   ./install-packages.sh        # installs the languages CodeCollab uses
+#
+# API:  http://localhost:2000   →  set PISTON_API_URL=http://localhost:2000/api/v2/piston
+#
+# Unlike Judge0, Piston needs no separate DB/Redis and no cgroup-v1 kernel hack.
+# It does need a privileged container to create its sandboxes.
+services:
+  piston:
+    image: ghcr.io/engineer-man/piston:latest
+    container_name: codecollab-piston
+    restart: always
+    privileged: true
+    ports:
+      - "2000:2000"
+    environment:
+      # Default 1 = verify TLS (production-safe). On machines behind a TLS-
+      # intercepting AV/proxy (e.g. Avast), set this to 0 in docker/piston/.env
+      # so Piston can download language packages. Never set 0 in production.
+      NODE_TLS_REJECT_UNAUTHORIZED: "${PISTON_NODE_TLS_REJECT_UNAUTHORIZED:-1}"
+    volumes:
+      - piston-packages:/piston/packages
+    tmpfs:
+      - /piston/jobs:exec,uid=1000,gid=1000,mode=711
+    logging:
+      driver: json-file
+      options: { max-size: "100m" }
+
+volumes:
+  piston-packages:

@@ -28,3 +28,5 @@ docker/judge0/judge0.conf
 .claude
 .vscode
 .agents
+# Local Piston TLS opt-out (machine-specific)
+docker/piston/.env

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { SettingsModal } from '../../features/settings/SettingsPage';
 import { useAuth } from '../../features/auth/hooks/useAuth';
+import { DevPlanSwitcher } from '../../features/auth/DevPlanSwitcher';
+import { isDevMode, isClerkConfigured } from '../../lib/clerk';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Code2, Menu, X, Bell, Settings, LogOut,
@@ -139,6 +141,7 @@ export const AppLayout = ({ children }: { children?: React.ReactNode }) => {
           </span>
         </div>
         <div className="flex items-center gap-3 pl-4 border-l border-white/[0.07]">
+          {isDevMode && !isClerkConfigured && <DevPlanSwitcher />}
           <div className="text-right hidden sm:block">
             <div className="text-sm font-medium text-white/90 leading-none mb-1">{user?.name}</div>
             <div className="text-[10px] text-blue-400/80 uppercase tracking-widest font-semibold">{user?.tier} Plan</div>

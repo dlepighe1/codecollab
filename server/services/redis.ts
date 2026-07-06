@@ -1,9 +1,7 @@
-// Storage layer: Store interface with Upstash (REST) and in-memory implementations.
-import { Redis } from '@upstash/redis';
+// Storage layer: Store interface with self-hosted Redis (TCP) and in-memory
+// implementations.
+import IORedis from 'ioredis';
 import { logger } from '../lib/logger';
-
-export const isRedisConfigured =
-    !!process.env.UPSTASH_REDIS_REST_URL && !!process.env.UPSTASH_REDIS_REST_TOKEN;
 
 export interface Store {
     connect(): Promise<void>;
@@ -12,6 +10,7 @@ export interface Store {
     hGet(key: string, field: string): Promise<string | null>;
     hGetAll(key: string): Promise<Record<string, string>>;
     hDel(key: string, field: string): Promise<number>;
+    hIncrBy(key: string, field: string, by: number): Promise<number>;
     hLen(key: string): Promise<number>;
     del(key: string): Promise<number>;
     sAdd(key: string, member: string): Promise<number>;
@@ -70,6 +69,16 @@ export class InMemoryStore implements Store {
         return hash.delete(field) ? 1 : 0;
     }
 
+    async hIncrBy(key: string, field: string, by: number): Promise<number> {
+        if (!this.hashes.has(key)) {
+            this.hashes.set(key, new Map());
+        }
+        const hash = this.hashes.get(key)!;
+        const next = (Number(hash.get(field)) || 0) + by;
+        hash.set(field, String(next));
+        return next;
+    }
+
     async hLen(key: string): Promise<number> {
         return this.hashes.get(key)?.size ?? 0;
     }
@@ -126,53 +135,48 @@ export class InMemoryStore implements Store {
     }
 }
 
-export class UpstashStore implements Store {
-    private redis: Redis;
+// Self-hosted Redis over a normal TCP connection (no per-request REST cap, and
+// supports pub/sub — required for the Socket.IO adapter when running >1 instance).
+export class RedisStore implements Store {
+    private redis: IORedis;
 
-    constructor() {
-        this.redis = new Redis({
-            url: process.env.UPSTASH_REDIS_REST_URL!,
-            token: process.env.UPSTASH_REDIS_REST_TOKEN!,
-            // Server code JSON.parses stored values itself — keep raw strings.
-            automaticDeserialization: false,
-        });
+    constructor(url: string) {
+        this.redis = new IORedis(url, { lazyConnect: true, maxRetriesPerRequest: 3 });
     }
 
-    async connect(): Promise<void> { await this.redis.ping(); }
+    async connect(): Promise<void> { await this.redis.connect(); await this.redis.ping(); }
+    async close(): Promise<void> { await this.redis.quit(); }
+
     async exists(key: string): Promise<number> { return this.redis.exists(key); }
 
     async hSet(key: string, fieldOrObject: string | Record<string, string>, value?: string): Promise<number> {
-        const obj = typeof fieldOrObject === 'object' ? fieldOrObject : { [fieldOrObject]: value ?? '' };
-        return this.redis.hset(key, obj);
+        if (typeof fieldOrObject === 'object') return this.redis.hset(key, fieldOrObject);
+        return this.redis.hset(key, fieldOrObject, value ?? '');
     }
 
-    async hGet(key: string, field: string): Promise<string | null> {
-        return (await this.redis.hget(key, field)) as string | null;
-    }
-
-    async hGetAll(key: string): Promise<Record<string, string>> {
-        return ((await this.redis.hgetall(key)) ?? {}) as Record<string, string>;
-    }
-
+    async hGet(key: string, field: string): Promise<string | null> { return this.redis.hget(key, field); }
+    async hGetAll(key: string): Promise<Record<string, string>> { return this.redis.hgetall(key); }
     async hDel(key: string, field: string): Promise<number> { return this.redis.hdel(key, field); }
+    async hIncrBy(key: string, field: string, by: number): Promise<number> { return this.redis.hincrby(key, field, by); }
     async hLen(key: string): Promise<number> { return this.redis.hlen(key); }
     async del(key: string): Promise<number> { return this.redis.del(key); }
     async sAdd(key: string, member: string): Promise<number> { return this.redis.sadd(key, member); }
-    async sMembers(key: string): Promise<string[]> { return (await this.redis.smembers(key)) as string[]; }
+    async sMembers(key: string): Promise<string[]> { return this.redis.smembers(key); }
     async sRem(key: string, member: string): Promise<number> { return this.redis.srem(key, member); }
     async incr(key: string): Promise<number> { return this.redis.incr(key); }
     async expire(key: string, seconds: number): Promise<number> { return this.redis.expire(key, seconds); }
 }
 
 export async function createStore(): Promise<Store> {
-    if (isRedisConfigured) {
+    // Prefer self-hosted TCP Redis when configured.
+    if (process.env.REDIS_URL) {
         try {
-            const store = new UpstashStore();
+            const store = new RedisStore(process.env.REDIS_URL);
             await store.connect();
-            logger.info('Connected to Upstash Redis (REST)');
+            logger.info('Connected to Redis (TCP)');
             return store;
         } catch (err) {
-            logger.error({ err }, 'Upstash connection failed — falling back to InMemoryStore');
+            logger.error({ err }, 'Redis (TCP) connection failed — trying next store');
         }
     }
     const mem = new InMemoryStore();

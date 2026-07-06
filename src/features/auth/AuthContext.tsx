@@ -32,13 +32,14 @@ export const AuthProvider = ({ children }: { children?: ReactNode }) => {
   const login = async (username: string, password?: string) => {
     return new Promise<void>((resolve) => {
         setTimeout(() => {
+            const devPlan = localStorage.getItem('codecollab_dev_plan');
             const newUser: User = {
                 id: `dev-${username.toLowerCase().replace(/\s+/g, '')}-${Date.now()}`,
                 name: username,
                 username: username.toLowerCase().replace(/\s+/g, ''),
                 email: `${username.toLowerCase().replace(/\s+/g, '.')}@codecollab.dev`,
                 avatar: `https://ui-avatars.com/api/?name=${username.replace(' ', '+')}&background=0D8ABC&color=fff`,
-                tier: 'Pro',
+                tier: devPlan === 'free' ? 'Free' : 'Pro',
                 socials: {
                     github: `@${username.toLowerCase().replace(/\s+/g, '')}`,
                     twitter: `@${username.toLowerCase().replace(/\s+/g, '_')}`,

@@ -1,0 +1,96 @@
+import { logger } from '../lib/logger';
+import type { CodeExecutor, ExecRequest, ExecResult } from './executor';
+
+// Piston runtimes, keyed by the language names the client sends. Versions are
+// pinned to runtimes available on the public emkc instance; a self-hosted
+// Piston can install matching versions (see docker/piston/).
+export interface PistonRuntime { language: string; version: string; }
+
+const RUNTIMES: Record<string, PistonRuntime> = {
+    'javascript': { language: 'javascript', version: '20.11.1' },
+    'typescript': { language: 'typescript', version: '5.0.3' },
+    'python': { language: 'python', version: '3.12.0' },
+    'java': { language: 'java', version: '15.0.2' },
+    'c++': { language: 'c++', version: '10.2.0' },
+    'cpp': { language: 'c++', version: '10.2.0' },
+    'go': { language: 'go', version: '1.16.2' },
+};
+
+export const runtimeFor = (language: string): PistonRuntime | null =>
+    RUNTIMES[language] ?? null;
+
+interface PistonStage {
+    stdout: string;
+    stderr: string;
+    code: number | null;
+    signal?: string | null;
+    output: string;
+}
+
+interface PistonResponse {
+    run: PistonStage;
+    compile?: PistonStage;
+}
+
+export function normalizePistonResponse(res: PistonResponse): ExecResult {
+    // A failed compile stage means the program never ran — surface it directly.
+    const compile = res.compile;
+    if (compile && compile.code !== 0 && compile.code !== null) {
+        const stderr = compile.stderr || compile.output || 'Compilation failed';
+        return { stdout: '', stderr, exitCode: compile.code };
+    }
+
+    const run = res.run;
+    const stdout = run?.stdout ?? '';
+    let stderr = run?.stderr ?? '';
+    const exitCode = run?.code ?? 1;
+    // No exit code but a signal == killed (e.g. timeout/OOM). Make it legible.
+    if (run?.code == null && run?.signal && !stderr) {
+        stderr = `Process terminated (${run.signal})`;
+    }
+    return { stdout, stderr, exitCode };
+}
+
+export interface PistonConfig {
+    apiUrl: string; // e.g. https://emkc.org/api/v2/piston
+    apiKey?: string; // optional bearer for self-hosted instances behind a gateway
+}
+
+export class PistonExecutor implements CodeExecutor {
+    constructor(private config: PistonConfig) {}
+
+    async execute({ language, code }: ExecRequest): Promise<ExecResult> {
+        const runtime = runtimeFor(language);
+        if (!runtime) {
+            return { stdout: '', stderr: `Unsupported language: ${language}`, exitCode: 1 };
+        }
+
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (this.config.apiKey) headers['Authorization'] = this.config.apiKey;
+
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 35_000);
+        try {
+            const response = await fetch(`${this.config.apiUrl}/execute`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    language: runtime.language,
+                    version: runtime.version,
+                    files: [{ content: code }],
+                }),
+                signal: controller.signal,
+            });
+            if (!response.ok) {
+                logger.warn({ status: response.status }, 'piston request failed');
+                return { stdout: '', stderr: 'Execution service unavailable — try again shortly.', exitCode: 1 };
+            }
+            return normalizePistonResponse(await response.json() as PistonResponse);
+        } catch (err) {
+            logger.error({ err }, 'piston request error');
+            return { stdout: '', stderr: 'Execution service unavailable — try again shortly.', exitCode: 1 };
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+}

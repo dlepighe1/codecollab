@@ -5,9 +5,13 @@ import cors from 'cors';
 import { WebSocketServer } from 'ws';
 import { createStore } from './services/redis';
 import { createExecutor } from './services/executor';
-import { authenticateSocket } from './auth';
+import { createAIProvider } from './ai/provider';
+import { createAIRouter } from './ai/routes';
+import { authenticateSocket, setPlanResolver } from './auth';
 import { registerRoomHandlers } from './rooms';
 import { createCollabServer } from './collab';
+import { createProfileRepo } from './services/profileRepo';
+import { createProfileRouter } from './profile/routes';
 import { logger } from './lib/logger';
 
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:3000')
@@ -28,6 +32,11 @@ const io = new Server(server, {
 const store = await createStore();
 const executor = createExecutor();
 const hocuspocus = createCollabServer(store);
+const profileRepo = createProfileRepo(store);
+setPlanResolver((userId) => profileRepo.getPlan(userId));
+
+app.use('/api/ai', createAIRouter(store, createAIProvider(), profileRepo));
+app.use('/api', createProfileRouter(profileRepo));
 
 // Hocuspocus shares the HTTP server: /collaboration upgrades go to it,
 // Socket.IO handles its own default-path upgrades.
@@ -44,7 +53,7 @@ server.on('upgrade', (request, socket, head) => {
 io.use(authenticateSocket);
 io.on('connection', (socket) => {
     logger.info({ userId: socket.data.userId, socketId: socket.id }, 'socket connected');
-    registerRoomHandlers(io, socket, store, executor);
+    registerRoomHandlers(io, socket, store, executor, profileRepo);
 });
 
 const PORT = process.env.PORT || 3001;

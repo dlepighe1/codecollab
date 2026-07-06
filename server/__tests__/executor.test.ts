@@ -1,26 +1,40 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createExecutor, MockExecutor } from '../services/executor';
 import { Judge0Executor } from '../services/judge0';
+import { PistonExecutor } from '../services/piston';
 
 describe('createExecutor', () => {
     const saved = { ...process.env };
     afterEach(() => { process.env = { ...saved }; });
 
-    it('returns MockExecutor when nothing is configured', () => {
-        delete process.env.EXECUTOR; delete process.env.JUDGE0_API_URL;
+    it('defaults to PistonExecutor when nothing is configured', () => {
+        delete process.env.EXECUTOR;
+        delete process.env.JUDGE0_API_URL;
+        delete process.env.PISTON_API_URL;
+        expect(createExecutor()).toBeInstanceOf(PistonExecutor);
+    });
+
+    it('EXECUTOR=mock forces the mock', () => {
+        process.env.EXECUTOR = 'mock';
         expect(createExecutor()).toBeInstanceOf(MockExecutor);
     });
 
-    it('returns Judge0Executor when JUDGE0_API_URL is set', () => {
+    it('EXECUTOR=judge0 with a URL returns Judge0Executor', () => {
+        process.env.EXECUTOR = 'judge0';
         process.env.JUDGE0_API_URL = 'http://localhost:2358';
-        delete process.env.EXECUTOR;
         expect(createExecutor()).toBeInstanceOf(Judge0Executor);
     });
 
-    it('EXECUTOR=mock forces the mock even with a URL set', () => {
-        process.env.JUDGE0_API_URL = 'http://localhost:2358';
-        process.env.EXECUTOR = 'mock';
+    it('EXECUTOR=judge0 without a URL falls back to the mock', () => {
+        process.env.EXECUTOR = 'judge0';
+        delete process.env.JUDGE0_API_URL;
         expect(createExecutor()).toBeInstanceOf(MockExecutor);
+    });
+
+    it('EXECUTOR=piston with a self-hosted URL returns PistonExecutor', () => {
+        process.env.EXECUTOR = 'piston';
+        process.env.PISTON_API_URL = 'http://localhost:2000/api/v2/piston';
+        expect(createExecutor()).toBeInstanceOf(PistonExecutor);
     });
 });
 
