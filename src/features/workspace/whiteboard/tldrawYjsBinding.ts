@@ -84,7 +84,14 @@ export function applyYMapEvent(
  * early makes a late joiner look like the first client, and its empty board would
  * be seeded over everyone else's drawing.
  *
- * Populated map  → remote wins, local board is replaced.
+ * Populated map → the two sides are merged: remote records win on id collisions,
+ *                 and local records absent from the map are contributed to it.
+ *                 The contribution matters because the change listener only
+ *                 attaches AFTER hydration — anything drawn during the pre-sync
+ *                 window would otherwise live in this client's store alone,
+ *                 visible to nobody else, forever. tldraw's default document and
+ *                 page records are already in a populated map, so the `has` guard
+ *                 keeps local defaults from overwriting remote ones.
  * Empty map      → this client is first, its records seed the map.
  */
 export function hydrate(
@@ -94,6 +101,9 @@ export function hydrate(
 ): 'adopted-remote' | 'seeded-local' {
     if (ymap.size > 0) {
         sink.put([...ymap.values()]);
+        for (const record of localRecords) {
+            if (!ymap.has(record.id)) ymap.set(record.id, record);
+        }
         return 'adopted-remote';
     }
     for (const record of localRecords) {

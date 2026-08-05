@@ -172,16 +172,29 @@ describe('hydrate', () => {
         expect(ymap.size).toBe(1);
     });
 
-    it('does not clobber a populated map with a late joiner\'s local records', () => {
+    it('does not overwrite remote records that share an id with a local one', () => {
+        const doc = new Y.Doc();
+        const ymap = doc.getMap<any>(TLDRAW_MAP_KEY);
+        ymap.set('shape:shared', shape('shape:shared', 42)); // remote version
+        const { sink } = fakeSink();
+
+        hydrate(sink, ymap, [shape('shape:shared', 7)]); // stale local version
+
+        expect(ymap.get('shape:shared').x).toBe(42);
+    });
+
+    it('contributes local-only records so pre-sync drawing is not orphaned', () => {
         const doc = new Y.Doc();
         const ymap = doc.getMap<any>(TLDRAW_MAP_KEY);
         ymap.set('shape:existing', shape('shape:existing'));
-        const { sink } = fakeSink();
+        const { sink, putIds } = fakeSink();
 
-        hydrate(sink, ymap, [shape('shape:local')]);
+        // 'shape:drawn' stands for a stroke made during the pre-sync window.
+        hydrate(sink, ymap, [shape('shape:drawn')]);
 
         expect(ymap.has('shape:existing')).toBe(true);
-        expect(ymap.has('shape:local')).toBe(false);
+        expect(ymap.has('shape:drawn')).toBe(true); // reaches other clients
+        expect(putIds()).toEqual(['shape:existing']); // and is not re-put locally
     });
 
     it('seeds local records when the map is empty', () => {
