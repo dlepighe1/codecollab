@@ -9,6 +9,11 @@ interface CollaborationState {
     ydoc: Y.Doc;
     provider: HocuspocusProvider | null;
     isConnected: boolean;
+    // True once the server has sent the initial document state. Distinct from
+    // isConnected (socket open): anything that must not act on an empty document
+    // — like whiteboard hydration — has to wait for THIS flag, or a late joiner
+    // will treat the not-yet-received document as genuinely empty.
+    isSynced: boolean;
 }
 
 // `enabled` gates the provider: it must not connect until join-room has
@@ -17,6 +22,7 @@ export function useCollaboration(roomId: string, userId: string | undefined, ena
     const ydocRef = useRef<Y.Doc>(new Y.Doc());
     const providerRef = useRef<HocuspocusProvider | null>(null);
     const [isConnected, setIsConnected] = useState(false);
+    const [isSynced, setIsSynced] = useState(false);
 
     useEffect(() => {
         if (!enabled || !userId) return;
@@ -33,17 +39,22 @@ export function useCollaboration(roomId: string, userId: string | undefined, ena
                     return `dev:${userId}`;
                 },
                 onConnect: () => setIsConnected(true),
-                onDisconnect: () => setIsConnected(false),
+                onSynced: () => setIsSynced(true),
+                onDisconnect: () => { setIsConnected(false); setIsSynced(false); },
             });
             providerRef.current = provider;
         } else {
+            // No provider: the local doc is trivially "synced" — nothing is coming
+            // over a wire, so the whiteboard can hydrate from it immediately.
             setIsConnected(true);
+            setIsSynced(true);
         }
 
         return () => {
             provider?.destroy();
             providerRef.current = null;
             setIsConnected(false);
+            setIsSynced(false);
         };
     }, [roomId, userId, enabled]);
 
@@ -59,5 +70,6 @@ export function useCollaboration(roomId: string, userId: string | undefined, ena
         ydoc: ydocRef.current,
         provider: providerRef.current,
         isConnected,
+        isSynced,
     };
 }

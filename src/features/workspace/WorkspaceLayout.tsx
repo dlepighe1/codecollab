@@ -110,7 +110,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
         { key: 'F', ctrlKey: true, shiftKey: true, action: () => setFabEnabled(prev => !prev) },
     ]);
 
-    const { ydoc, provider } = useCollaboration(roomId, user?.id, collabReady);
+    const { ydoc, provider, isSynced } = useCollaboration(roomId, user?.id, collabReady);
 
     const getYText = (fileId: string) => ydoc.getText(`file:${fileId}`);
 
@@ -758,7 +758,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
                         </>
                     ) : (
                         <div className={`flex-1 overflow-hidden relative ${isSeparated ? 'rounded-2xl border shadow-xl' : ''}`} style={{ background: isSeparated ? currentThemeConfig.ui.panelBg : 'transparent', borderColor: currentThemeConfig.ui.border }}>
-                            <TldrawBoard isDarkMode={theme !== 'Snow White'} />
+                            <TldrawBoard isDarkMode={theme !== 'Snow White'} ydoc={ydoc} isSynced={isSynced} />
                         </div>
                     )}
                 </div>
