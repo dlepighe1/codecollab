@@ -1,0 +1,44 @@
+services:
+  - type: web
+    name: codecollab-api
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /ready
+    maxShutdownDelaySeconds: 30
+    envVars:
+      - key: DEPLOYMENT_MODE
+        value: showcase
+      - key: PROFILE_STORAGE
+        value: redis
+      - key: NODE_ENV
+        value: production
+      - key: DEV_MODE
+        value: "false"
+      - key: DEFAULT_PLAN
+        value: free
+      - key: EXEC_WORKER
+        value: "false"
+      # Single instance. Flip to "true" ONLY together with raising the instance
+      # count -- it enables the Socket.IO Redis adapter and the Hocuspocus Redis
+      # extension, without which two instances silently split every room.
+      - key: MULTI_INSTANCE
+        value: "false"
+      - key: ROOM_TTL_SECONDS
+        value: "2592000"
+      - key: QUOTA_FAIL_OPEN
+        value: "false"
+      - key: ALLOW_IN_MEMORY_STORE
+        value: "false"
+      - key: ALLOW_MOCK_EXECUTOR
+        value: "false"
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: EXECUTOR
+        value: disabled
+      # Add optional executor, Supabase and AI credentials only when enabling them.
+      # See docs/SHOWCASE-DEPLOYMENT.md and .env.example.

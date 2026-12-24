@@ -1,0 +1,12 @@
+{$API_DOMAIN} {
+	reverse_proxy {
+		# Re-resolves the service name, so scaled backends are picked up without a reload.
+		dynamic a backend 3001 {
+			refresh 5s
+		}
+		# Keep a user on one backend: Socket.IO's polling fallback needs it.
+		lb_policy client_ip_hash
+		lb_try_duration 10s
+		fail_duration 10s
+	}
+}

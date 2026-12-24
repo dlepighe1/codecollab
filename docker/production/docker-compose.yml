@@ -1,0 +1,98 @@
+# Whole backend on one VM: HTTPS proxy, API, Redis, optional execution workers.
+# The frontend is hosted separately. Setup and scaling: README.md in this folder.
+name: codecollab
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      backend: { condition: service_healthy }
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [edge]
+    logging: &logging
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # No published ports and no container_name, so it can be scaled and is only
+  # reachable through Caddy (which is what makes TRUST_PROXY_HOPS=1 safe).
+  backend:
+    image: codecollab-server
+    build: ../..
+    restart: unless-stopped
+    depends_on:
+      redis: { condition: service_healthy }
+    env_file: .env
+    environment: &server-env
+      NODE_ENV: production
+      DEV_MODE: "false"
+      PORT: "3001"
+      REDIS_URL: redis://default:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
+      MULTI_INSTANCE: "true"
+      TRUST_PROXY_HOPS: "1"
+      MAX_ACTIVE_USERS: ${MAX_ACTIVE_USERS:-100}
+      ALLOW_IN_MEMORY_STORE: "false"
+      ALLOW_MOCK_EXECUTOR: "false"
+      QUOTA_FAIL_OPEN: "false"
+    # /health rather than the image's /ready: an outage at the code-execution provider
+    # must not stop people from editing.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # The server flushes open documents on shutdown and allows itself 25s.
+    stop_grace_period: 30s
+    networks: [edge, data]
+    logging: *logging
+
+  # Starts only with `--profile workers`; also set EXEC_WORKER=true in .env.
+  worker:
+    image: codecollab-server
+    build: ../..
+    profiles: [workers]
+    restart: unless-stopped
+    command: ["node", "dist-server/worker.mjs"]
+    depends_on:
+      redis: { condition: service_healthy }
+    env_file: .env
+    environment: *server-env
+    healthcheck: { disable: true }
+    networks: [edge, data]
+    logging: *logging
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    # Rooms and documents live here, so persist to disk and never evict them.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - redis-data:/data
+    networks: [data]
+    logging: *logging
+
+networks:
+  edge:
+  data:
+    internal: true
+
+volumes:
+  redis-data:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,12 @@
+**
+!package.json
+!package-lock.json
+!server/
+!server/**
+!scripts/
+!scripts/build-server.mjs
+!scripts/deployment-config.mjs
+server/**/__tests__/**
+**/.env*
+**/*.pem
+**/*.key
