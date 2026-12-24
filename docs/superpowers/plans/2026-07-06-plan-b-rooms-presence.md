@@ -363,7 +363,8 @@ export function useJoinApproval(socket: Socket | null, roomId: string) {
         socket.on('join-approved', onApproved);
         socket.on('join-denied', onDenied);
         socket.on('join-request', onRequest);
-        // Joiner-side timeout: mirrors the server's pending TTL.
+        // Joiner-side timeout: intentionally TIGHTER than the server's 90s pending TTL — the
+        // UI gives up first; a late approval still flips denied→admitted via join-approved.
         const timer = setTimeout(() => {
             setPhase(p => p === 'waiting' ? 'denied' : p);
             setDenyReason(r => r || 'No response from the host — try again later.');
@@ -430,6 +431,12 @@ export function WaitingForHost({ denied, reason }: { denied?: boolean; reason?: 
 - [ ] **Step 5:** Gate `collabReady`/Hocuspocus: `useCollaboration(roomId, user?.id, collabReady)` must not connect while waiting (the server would reject a non-member anyway) — verify `collabReady` only becomes true after `room-state` arrives (read the current logic; it already gates on join — keep it correct for the approval path).
 
 - [ ] **Step 6: Stage gate** — `npx tsc --noEmit && npm test && npx vite build`.
+
+**Review round outcomes (post-implementation amendments):**
+- The denied branch of `WaitingForHost` includes a "Back to dashboard" button (`useNavigate()` → `navigate('/dashboard')`) so a denied joiner isn't stranded on a dead-end screen.
+- `JoinApprovalModal`'s Escape/backdrop dismissal is a no-op (`onClose={() => {}}`) — only the explicit Deny button denies a request; dismissing the modal leaves the request queued.
+- `JoinApprovalModal` is keyed by `request.userId` where it's rendered in `WorkspaceLayout.tsx` so a queued second request remounts the modal instead of re-binding buttons in place.
+- The host-side `requests` queue additionally tracks `receivedAt` per request and is pruned on a ~10s interval against a 90s TTL matching the server's pending-request TTL, so the host never approves/denies a request the server already silently dropped.
 
 **Checkpoint:** Tasks 4–5 — suggest commit `feat: join approval flow driven by host privacy settings`.
 

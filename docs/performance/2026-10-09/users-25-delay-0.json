@@ -1,0 +1,60 @@
+{
+  "run": "load-mv0u246g",
+  "users": 25,
+  "rounds": 15,
+  "arrivalMs": 1100,
+  "injectedOneWayDelayMs": 0,
+  "seedBytes": 10240,
+  "environment": {
+    "node": "v22.15.0",
+    "cpu": "AMD Ryzen 7 PRO 5850U with Radeon Graphics     ",
+    "logicalCpus": 16
+  },
+  "checks": {
+    "concurrentConvergence": true,
+    "offlineReconnect": true,
+    "persistedSnapshot": true,
+    "freshDocumentReload": true
+  },
+  "errors": [],
+  "metrics": {
+    "join": {
+      "count": 25,
+      "p50": 89.8814999999995,
+      "p95": 241.38139999999976,
+      "p99": 289.15009999999893,
+      "max": 289.15009999999893
+    },
+    "edit": {
+      "count": 1080,
+      "p50": 60.252199999995355,
+      "p95": 131.5176999999967,
+      "p99": 148.78299999999945,
+      "max": 150.85550000000148
+    },
+    "board": {
+      "count": 3240,
+      "p50": 60.31640000000334,
+      "p95": 121.06530000000203,
+      "p99": 140.55630000000383,
+      "max": 152.64259999999922
+    },
+    "awareness": {
+      "count": 1080,
+      "p50": 61.04030000000057,
+      "p95": 131.5268999999971,
+      "p99": 148.79089999999997,
+      "max": 150.8630000000012
+    },
+    "reconnect": {
+      "count": 6,
+      "p50": 47.87030000000232,
+      "p95": 60.945400000004156,
+      "p99": 60.945400000004156,
+      "max": 60.945400000004156
+    }
+  },
+  "durationSeconds": 43.796654000000004,
+  "pass": true,
+  "latencyTargetPassed": true
+}
