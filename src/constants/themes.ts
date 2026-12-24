@@ -21,20 +21,31 @@ export const WORKSPACE_THEME_CONFIG: Record<WorkspaceTheme, {
     }
 }> = {
     'Default': {
-        name: 'Default Dark',
+        name: 'Focus Fusion',
         monaco: 'vs-dark',
-        codemirror: [oneDark],
+        codemirror: [
+            oneDark,
+            EditorView.theme({
+                '&': { backgroundColor: '#0b1424', color: '#f3f6ff' },
+                '.cm-content': { caretColor: '#8aa2ff' },
+                '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#8aa2ff' },
+                '.cm-gutters': { backgroundColor: '#0b1424', color: '#8495aa', borderRight: '1px solid #33425a' },
+                '.cm-activeLine': { backgroundColor: '#1b2d48' },
+                '.cm-activeLineGutter': { backgroundColor: '#1b2d48', color: '#aab6cc' },
+                '.cm-selectionBackground, ::selection': { backgroundColor: '#30456266 !important' },
+            }, { dark: true }),
+        ],
         ui: {
-            bg: 'linear-gradient(to bottom, #0f172a, #1e293b)',
-            sidebar: 'linear-gradient(to bottom, rgba(15, 23, 42, 0.95), rgba(30, 41, 59, 0.95))',
-            header: 'rgba(15, 23, 42, 0.95)',
-            border: '#334155',
-            text: '#e2e8f0',
-            accent: '#3b82f6',
-            secondaryAccent: '#f59e0b',
-            glass: 'rgba(30, 41, 59, 0.95)',
-            menuBg: '#1e293b',
-            panelBg: '#1e293b'
+            bg: 'radial-gradient(circle at 18% -12%, #1763ee 0%, #101d31 42%, #0b1424 72%, #101b34 100%)',
+            sidebar: '#eef5fc',
+            header: 'rgba(248, 251, 255, 0.84)',
+            border: '#33425a',
+            text: '#f3f6ff',
+            accent: '#1763ee',
+            secondaryAccent: '#12a99f',
+            glass: 'rgba(248, 251, 255, 0.82)',
+            menuBg: '#f8fbff',
+            panelBg: '#0b1424'
         }
     },
     'Ocean': {
@@ -42,16 +53,16 @@ export const WORKSPACE_THEME_CONFIG: Record<WorkspaceTheme, {
         monaco: 'vs-dark',
         codemirror: [oneDark],
         ui: {
-            bg: 'linear-gradient(135deg, #020617 0%, #172554 50%, #1e3a8a 100%)',
-            sidebar: 'rgba(15, 23, 42, 0.9)',
-            header: 'rgba(15, 23, 42, 0.9)',
-            border: 'rgba(96, 165, 250, 0.3)',
+            bg: '#071525',
+            sidebar: '#0b1d31',
+            header: '#0b1d31',
+            border: '#234666',
             text: '#eff6ff',
             accent: '#3b82f6',
             secondaryAccent: '#06b6d4',
-            glass: 'rgba(23, 37, 84, 0.8)',
-            menuBg: '#1e3a8a',
-            panelBg: '#0f172a'
+            glass: '#0b1d31',
+            menuBg: '#102a46',
+            panelBg: '#071525'
         }
     },
     'Obsidian Black': {

@@ -1,92 +1,74 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { X, ArrowLeft, ChevronDown, Check } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { ArrowLeft, X } from 'lucide-react';
+import { Modal } from '../../../components/ui/Modal';
+import { LANGUAGE_MAP } from '../../../constants/languages';
 
-export const SessionSetupModal = ({ type, onClose, onConfirm, onBack, styles }: any) => {
+interface SessionSetupModalProps {
+    type: string;
+    onClose: () => void;
+    onConfirm: (name: string, language: string) => void;
+    onBack?: () => void;
+    styles: Record<string, string>;
+}
+
+export const SessionSetupModal = ({ type, onClose, onConfirm, onBack, styles }: SessionSetupModalProps) => {
     const [name, setName] = useState('');
-    const [lang, setLang] = useState('javascript');
-    const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-    const dropdownRef = useRef<HTMLDivElement>(null);
+    const [language, setLanguage] = useState('javascript');
 
-    const languages = ['javascript', 'python', 'java', 'cpp'];
-
-    const handleSubmit = (e: React.FormEvent) => {
-        e.preventDefault();
-        onConfirm(name || `${type} Session`, lang);
+    const handleSubmit = (event: FormEvent) => {
+        event.preventDefault();
+        onConfirm(name.trim() || `${type} room`, language);
     };
 
-    useEffect(() => {
-        const handleClickOutside = (event: MouseEvent) => {
-            if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-                setIsDropdownOpen(false);
-            }
-        };
-        document.addEventListener("mousedown", handleClickOutside);
-        return () => document.removeEventListener("mousedown", handleClickOutside);
-    }, []);
-
     return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center px-4">
-            <div className="absolute inset-0 bg-black/60 backdrop-blur-md" onClick={onClose} />
-            <div className={`relative border rounded-2xl p-6 w-full max-w-md animate-fade-in ${styles.modalBg} ${styles.cardBorder}`}>
-                 <div className="flex justify-between items-center mb-6">
-                    <div className="flex items-center gap-3">
+        <Modal isOpen onClose={onClose} maxWidth="max-w-md" ariaLabelledBy="setup-room-title">
+            <div className={`w-full rounded-2xl border p-6 shadow-[var(--app-card-shadow)] ${styles.modalBg} ${styles.cardBorder}`}>
+                <div className="mb-6 flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-2">
                         {onBack && (
-                            <button onClick={onBack} className={`p-1 hover:bg-white/10 rounded-full transition ${styles.subtext} hover:text-white`}>
-                                <ArrowLeft className="w-5 h-5" />
+                            <button type="button" onClick={onBack} aria-label="Back" className={`flex min-h-11 min-w-11 items-center justify-center hover:bg-white/10 ${styles.subtext}`}>
+                                <ArrowLeft className="h-4 w-4" />
                             </button>
                         )}
-                        <h3 className={`text-xl font-bold ${styles.heading}`}>Setup {type} Session</h3>
+                        <h2 id="setup-room-title" className={`text-xl font-extrabold tracking-[-0.02em] ${styles.heading}`}>Set up {type.toLowerCase()}</h2>
                     </div>
-                    <button onClick={onClose} className={`p-1 hover:bg-white/10 rounded-full transition ${styles.subtext}`}><X className="w-5 h-5" /></button>
-                 </div>
-                 <form onSubmit={handleSubmit} className="space-y-4">
-                     <div>
-                         <label className={`block text-xs font-bold uppercase tracking-wider mb-2 ${styles.subtext}`}>Session Name</label>
-                         <input
+                    <button type="button" onClick={onClose} aria-label="Close" className={`flex min-h-11 min-w-11 items-center justify-center hover:bg-white/10 ${styles.subtext}`}>
+                        <X className="h-4 w-4" />
+                    </button>
+                </div>
+                <form onSubmit={handleSubmit} className="space-y-5">
+                    <div>
+                        <label htmlFor="session-name" className={`mb-2 block text-sm font-semibold ${styles.heading}`}>Room name</label>
+                        <input
+                            id="session-name"
                             type="text"
-                            className={`w-full rounded-xl px-4 py-3 outline-none transition ${styles.inputBg} ${styles.inputBorder} ${styles.inputText}`}
-                            placeholder="e.g., Algorithm Practice"
+                            maxLength={128}
+                            className={`min-h-12 w-full rounded-xl border px-3 outline-none ${styles.inputBg} ${styles.inputBorder} ${styles.inputText}`}
+                            placeholder="Algorithm practice"
                             value={name}
-                            onChange={e => setName(e.target.value)}
+                            onChange={(event) => setName(event.target.value)}
                             autoFocus
                         />
-                     </div>
-                     <div>
-                         <label className={`block text-xs font-bold uppercase tracking-wider mb-2 ${styles.subtext}`}>Language</label>
-                         <div className="relative" ref={dropdownRef}>
-                             <button
-                                type="button"
-                                onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-                                className={`w-full rounded-xl px-4 py-3 outline-none transition flex items-center justify-between cursor-pointer border ${styles.inputBg} ${styles.inputBorder} ${styles.inputText}`}
-                             >
-                                 <span className="capitalize">{lang === 'cpp' ? 'C++' : lang}</span>
-                                 <ChevronDown className={`w-4 h-4 transition-transform ${isDropdownOpen ? 'rotate-180' : ''} ${styles.subtext}`} />
-                             </button>
-
-                             {isDropdownOpen && (
-                                 <div className={`absolute top-full left-0 right-0 mt-2 rounded-xl border shadow-2xl overflow-hidden z-50 flex flex-col ${styles.modalBg} ${styles.cardBorder}`}>
-                                     {languages.map(opt => (
-                                         <button
-                                            key={opt}
-                                            type="button"
-                                            onClick={() => { setLang(opt); setIsDropdownOpen(false); }}
-                                            className={`w-full text-left px-4 py-3 text-sm transition border-b last:border-0 border-white/5 hover:bg-white/5 capitalize flex items-center justify-between ${lang === opt ? styles.highlight : styles.heading}`}
-                                         >
-                                            {opt === 'cpp' ? 'C++' : opt}
-                                            {lang === opt && <Check className="w-4 h-4" />}
-                                         </button>
-                                     ))}
-                                 </div>
-                             )}
-                         </div>
-                     </div>
-                     <div className="pt-4">
-                         <button type="submit" className={`w-full py-3 rounded-xl font-bold transition ${styles.buttonPrimary}`}>
-                             Start Coding
-                         </button>
-                     </div>
-                 </form>
+                        <p className={`mt-2 text-xs ${styles.subtext}`}>Used in the dashboard and invite screen.</p>
+                    </div>
+                    <div>
+                        <label htmlFor="session-language" className={`mb-2 block text-sm font-semibold ${styles.heading}`}>Language</label>
+                        <select
+                            id="session-language"
+                            value={language}
+                            onChange={(event) => setLanguage(event.target.value)}
+                            className={`min-h-12 w-full rounded-xl border px-3 outline-none ${styles.inputBg} ${styles.inputBorder} ${styles.inputText}`}
+                        >
+                            {Object.keys(LANGUAGE_MAP).map((option) => (
+                                <option key={option} value={option}>{option === 'cpp' ? 'C++' : option[0].toUpperCase() + option.slice(1)}</option>
+                            ))}
+                        </select>
+                    </div>
+                    <button type="submit" aria-label={`Create ${type.toLowerCase()} room`} className={`min-h-12 w-full rounded-xl px-4 font-bold active:translate-y-px ${styles.buttonPrimary}`}>
+                        Create room
+                    </button>
+                </form>
             </div>
-        </div>
+        </Modal>
     );
 };

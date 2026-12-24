@@ -4,7 +4,7 @@ import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLi
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { bracketMatching, indentOnInput, syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
-import { yCollab } from 'y-codemirror.next';
+import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import type { Text as YText } from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
 import { LANGUAGE_MAP } from '../../../constants/languages';
@@ -38,6 +38,7 @@ const CodeMirrorEditor: React.FC<CodeMirrorEditorProps> = ({
     const onCursorChangeRef = useRef(onCursorChange);
     const fontCompartment = useRef(new Compartment());
     const themeCompartment = useRef(new Compartment());
+    const languageCompartment = useRef(new Compartment());
 
     // Keep refs in sync
     useEffect(() => { onChangeRef.current = onChange; }, [onChange]);
@@ -55,7 +56,7 @@ const CodeMirrorEditor: React.FC<CodeMirrorEditorProps> = ({
         if (!containerRef.current) return;
 
         const langConfig = LANGUAGE_MAP[language];
-        const langExtensions = langConfig ? langConfig.codemirror() : [];
+        let disposed = false;
 
         const updateListener = EditorView.updateListener.of((update) => {
             if (update.docChanged) {
@@ -75,36 +76,46 @@ const CodeMirrorEditor: React.FC<CodeMirrorEditorProps> = ({
             lineNumbers(),
             highlightActiveLine(),
             highlightActiveLineGutter(),
-            history(),
+            ...(ytext ? [] : [history()]),
             bracketMatching(),
             closeBrackets(),
             indentOnInput(),
             syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-            keymap.of([...defaultKeymap, ...historyKeymap, ...closeBracketsKeymap]),
-            ...langExtensions,
+            keymap.of([...defaultKeymap, ...(ytext ? yUndoManagerKeymap : historyKeymap), ...closeBracketsKeymap]),
+            languageCompartment.current.of([]),
             themeCompartment.current.of(themeExtensions),
             fontCompartment.current.of(makeFontTheme(fontSize)),
             ...extraExtensions,
+            // Keep the workspace's derived file state (AI context, local recovery,
+            // dirty tracking) current for BOTH standalone and Yjs-managed edits.
+            updateListener,
         ];
 
         if (ytext) {
             // Yjs-managed document: yCollab handles content sync + remote cursors
             extensions.push(yCollab(ytext, awareness || null));
-        } else {
-            // Standalone mode: use local content + onChange
-            extensions.push(updateListener);
         }
 
         const state = EditorState.create({
-            doc: ytext ? undefined : content,
+            // yCollab observes subsequent changes; it does not hydrate EditorState.
+            // Both documents must start with identical text or positions diverge.
+            doc: ytext ? ytext.toString() : content,
             extensions,
         });
 
         const view = new EditorView({ state, parent: containerRef.current });
         viewRef.current = view;
+        void langConfig?.codemirror().then(extensions => {
+            if (!disposed) view.dispatch({ effects: languageCompartment.current.reconfigure(extensions) });
+        }).catch(() => { /* Editing remains available if highlighting cannot load. */ });
 
-        return () => { view.destroy(); viewRef.current = null; };
-    }, [language]); // Recreate only when language changes
+        return () => { disposed = true; view.destroy(); viewRef.current = null; };
+        // `ytext`/`awareness` belong here: they are baked into the yCollab extension at
+        // EditorState.create time, so a new Y.Text (switching the active file, or the doc
+        // being replaced on a room change) needs a fresh view. Keying only on `language`
+        // left the view bound to the previous document — edits went somewhere nothing
+        // else was reading, and switching files showed stale content.
+    }, [language, ytext, awareness]);
 
     // Sync content from external updates (e.g., switching active file)
     useEffect(() => {

@@ -1,36 +1,38 @@
-import React from 'react';
-import { X, Plus, LogIn } from 'lucide-react';
+import { LogIn, Plus, X } from 'lucide-react';
+import { Modal } from '../../../components/ui/Modal';
 
-export const CollabChoiceModal = ({ onClose, onCreate, onJoin, styles }: any) => (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center px-4">
-        <div className="absolute inset-0 bg-black/60 backdrop-blur-md" onClick={onClose} />
-        <div className={`relative border rounded-2xl p-6 w-full max-w-sm animate-fade-in ${styles.modalBg} ${styles.cardBorder}`}>
-            <div className="flex justify-between items-center mb-6">
-                <h3 className={`text-xl font-bold ${styles.heading}`}>Multiplayer Session</h3>
-                <button onClick={onClose} className={`p-1 hover:bg-white/10 rounded-full transition ${styles.subtext}`}><X className="w-5 h-5" /></button>
-            </div>
-            <div className="grid gap-4">
-                <button
-                    onClick={onCreate}
-                    className="flex items-center gap-4 p-4 rounded-xl bg-blue-600/10 border border-blue-500/50 hover:bg-blue-600/20 hover:border-blue-500 transition group text-left"
-                >
-                    <div className="p-3 rounded-lg bg-blue-500 text-white shadow-lg group-hover:scale-110 transition-transform"><Plus className="w-5 h-5"/></div>
-                    <div>
-                        <h4 className={`font-bold ${styles.heading}`}>Create New Room</h4>
-                        <p className={`text-xs ${styles.subtext}`}>Host a session and invite others</p>
-                    </div>
+interface CollabChoiceModalProps {
+    onClose: () => void;
+    onCreate: () => void;
+    onJoin: () => void;
+    styles: Record<string, string>;
+}
+
+export const CollabChoiceModal = ({ onClose, onCreate, onJoin, styles }: CollabChoiceModalProps) => (
+    <Modal isOpen onClose={onClose} maxWidth="max-w-sm" ariaLabelledBy="collab-choice-title">
+        <div className={`w-full rounded-2xl border p-6 shadow-[var(--app-card-shadow)] ${styles.modalBg} ${styles.cardBorder}`}>
+            <div className="mb-6 flex items-center justify-between">
+                <h2 id="collab-choice-title" className={`text-xl font-extrabold tracking-[-0.02em] ${styles.heading}`}>Collaboration room</h2>
+                <button type="button" onClick={onClose} aria-label="Close" className={`flex min-h-11 min-w-11 items-center justify-center hover:bg-white/10 ${styles.subtext}`}>
+                    <X className="h-4 w-4" />
                 </button>
-                <button
-                    onClick={onJoin}
-                    className="flex items-center gap-4 p-4 rounded-xl bg-purple-600/10 border border-purple-500/50 hover:bg-purple-600/20 hover:border-purple-500 transition group text-left"
-                >
-                    <div className="p-3 rounded-lg bg-purple-500 text-white shadow-lg group-hover:scale-110 transition-transform"><LogIn className="w-5 h-5"/></div>
-                    <div>
-                        <h4 className={`font-bold ${styles.heading}`}>Join Existing Room</h4>
-                        <p className={`text-xs ${styles.subtext}`}>Enter a code to join a team</p>
-                    </div>
+            </div>
+            <div className="grid divide-y divide-[var(--app-line)] border-y border-[var(--app-line)]">
+                <button type="button" onClick={onCreate} className="group flex min-h-24 items-center gap-4 rounded-xl px-2 text-left hover:bg-[var(--app-hover)]">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--app-indigo)] text-white"><Plus className="h-4 w-4" /></span>
+                    <span>
+                        <span className={`block font-bold ${styles.heading}`}>Create a room</span>
+                        <span className={`mt-1 block text-xs ${styles.subtext}`}>Host and share an invite code.</span>
+                    </span>
+                </button>
+                <button type="button" onClick={onJoin} className="group flex min-h-24 items-center gap-4 rounded-xl px-2 text-left hover:bg-[var(--app-hover)]">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0a7b74] text-white"><LogIn className="h-4 w-4" /></span>
+                    <span>
+                        <span className={`block font-bold ${styles.heading}`}>Join a room</span>
+                        <span className={`mt-1 block text-xs ${styles.subtext}`}>Enter the code from a host.</span>
+                    </span>
                 </button>
             </div>
         </div>
-    </div>
+    </Modal>
 );

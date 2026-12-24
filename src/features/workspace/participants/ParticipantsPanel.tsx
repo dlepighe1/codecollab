@@ -1,10 +1,12 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Plus, User as UserIcon, Crown, Eye, UserMinus } from 'lucide-react';
-import { User } from '../../../types';
-import { getUserColor } from '../helpers/colors';
+import { useEffect, useRef, useState } from 'react';
+import { Crown, Eye, Plus, UserMinus } from 'lucide-react';
+import { WORKSPACE_THEME_CONFIG } from '../../../constants';
+import type { User, WorkspaceTheme } from '../../../types';
+
+type ThemeConfig = (typeof WORKSPACE_THEME_CONFIG)[WorkspaceTheme];
 
 interface ParticipantsPanelProps {
-    themeConfig: any;
+    themeConfig: ThemeConfig;
     onInvite: () => void;
     participants: User[];
     currentUserId: string | undefined;
@@ -13,112 +15,111 @@ interface ParticipantsPanelProps {
     onFollow: (userId: string) => void;
 }
 
+function Avatar({ participant, size, borderColor }: { participant: User; size: 'small' | 'large'; borderColor: string }) {
+    const dimensions = size === 'small' ? 'h-8 w-8' : 'h-10 w-10';
+    return (
+        <div className={`relative shrink-0 ${dimensions}`}>
+            {participant.avatar ? (
+                <img src={participant.avatar} alt="" className={`${dimensions} rounded-full border-2 object-cover`} style={{ borderColor }} />
+            ) : (
+                <span className={`grid ${dimensions} place-items-center rounded-full border-2 text-xs font-bold text-white`} style={{ background: participant.color ?? '#8b67e8', borderColor }}>
+                    {participant.name?.trim().slice(0, 1).toUpperCase() || '?'}
+                </span>
+            )}
+            <span
+                className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 ${participant.status === 'away' || participant.status === 'paused' ? 'bg-slate-400' : 'bg-emerald-500'}`}
+                style={{ borderColor }}
+                aria-hidden="true"
+            />
+        </div>
+    );
+}
+
 const ParticipantsPanel = ({ themeConfig, onInvite, participants, currentUserId, hostId, onKick, onFollow }: ParticipantsPanelProps) => {
     const [isOpen, setIsOpen] = useState(false);
     const dropdownRef = useRef<HTMLDivElement>(null);
 
-    const otherParticipants = participants.filter((p: User) => p.id !== currentUserId);
-
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
-            if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-                setIsOpen(false);
-            }
+            if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) setIsOpen(false);
         };
-        document.addEventListener("mousedown", handleClickOutside);
-        return () => document.removeEventListener("mousedown", handleClickOutside);
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
     return (
         <div className="relative" ref={dropdownRef}>
             <div className="flex items-center gap-2">
-                <button onClick={() => setIsOpen(!isOpen)} className="flex -space-x-2 hover:opacity-80 transition cursor-pointer px-1">
-                    {otherParticipants.slice(0, 3).map((p: User) => (
-                        <div key={p.id} className="relative inline-block border-2 rounded-full" style={{ borderColor: themeConfig.ui.menuBg }}>
-                            <img
-                                src={p.avatar}
-                                className={`w-8 h-8 rounded-full object-cover ${p.status === 'away' ? 'opacity-50 grayscale' : ''}`}
-                                title={`${p.name} ${p.status === 'away' ? '(Away)' : ''}`}
-                            />
-                            <span className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[${themeConfig.ui.menuBg}] ${p.status === 'away' ? 'bg-slate-400' : 'bg-green-500'}`}></span>
+                <button
+                    onClick={() => setIsOpen((open) => !open)}
+                    className="flex min-h-11 -space-x-2 items-center rounded-xl px-1 transition hover:opacity-80"
+                    aria-label={`Show ${participants.length} room ${participants.length === 1 ? 'participant' : 'participants'}`}
+                    aria-expanded={isOpen}
+                >
+                    {participants.slice(0, 4).map((participant) => (
+                        <div key={participant.id} title={`${participant.name}${participant.id === currentUserId ? ' (You)' : ''}`}>
+                            <Avatar participant={participant} size="small" borderColor={themeConfig.ui.menuBg} />
                         </div>
                     ))}
-                    {otherParticipants.length > 3 && (
-                        <div className="w-8 h-8 rounded-full border-2 bg-slate-700 flex items-center justify-center text-[10px] font-bold text-white" style={{ borderColor: themeConfig.ui.menuBg }}>
-                            +{otherParticipants.length - 3}
-                        </div>
-                    )}
-                    {otherParticipants.length === 0 && (
-                        <div className="w-8 h-8 rounded-full border-2 border-dashed border-white/20 bg-white/5 flex items-center justify-center text-white/40" title="Just You">
-                            <UserIcon className="w-3 h-3" />
-                        </div>
+                    {participants.length > 4 && (
+                        <span className="grid h-8 w-8 place-items-center rounded-full border-2 bg-slate-700 text-xs font-bold text-white" style={{ borderColor: themeConfig.ui.menuBg }}>
+                            +{participants.length - 4}
+                        </span>
                     )}
                 </button>
                 <button
                     onClick={onInvite}
-                    className="w-8 h-8 rounded-full text-white flex items-center justify-center shadow-lg border-2 transition transform hover:scale-105"
-                    style={{ backgroundColor: themeConfig.ui.accent, borderColor: themeConfig.ui.menuBg, color: (themeConfig.name === 'Cyberpunk' || themeConfig.name === 'Obsidian Black') ? '#000' : '#fff' }}
-                    title="Invite People"
+                    className="grid h-11 w-11 place-items-center rounded-full border-2 text-white shadow-lg transition hover:scale-105"
+                    style={{ backgroundColor: themeConfig.ui.accent, borderColor: themeConfig.ui.menuBg }}
+                    aria-label="Invite people"
                 >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="h-4 w-4" aria-hidden="true" />
                 </button>
             </div>
 
             {isOpen && (
-                <div className="absolute top-full right-0 mt-2 w-72 rounded-xl shadow-2xl border p-2 z-50 animate-fade-in" style={{ backgroundColor: themeConfig.ui.menuBg, borderColor: themeConfig.ui.border, color: themeConfig.ui.text }}>
-                    <h3 className="text-xs font-bold uppercase opacity-50 px-2 py-2 mb-1 border-b border-white/5">Collaborators</h3>
-                    <div className="max-h-80 overflow-y-auto custom-scrollbar space-y-1 mt-1">
-                        {otherParticipants.length === 0 ? (
-                            <div className="py-8 text-center opacity-40 text-xs italic">No other participants in the room</div>
-                        ) : (
-                            otherParticipants.map((p: User) => {
-                                const isHost = p.id === hostId;
-                                const userColor = getUserColor(p.id);
-
-                                return (
-                                    <div key={p.id} className={`flex items-center justify-between p-2.5 rounded-lg hover:bg-white/5 group ${p.status === 'away' ? 'opacity-60' : ''}`}>
-                                        <div className="flex items-center gap-3 min-w-0">
-                                            <div className="relative shrink-0">
-                                                <img src={p.avatar} className="w-10 h-10 rounded-full object-cover border-2 border-transparent" style={{ borderColor: isHost ? '#f59e0b' : 'transparent' }} />
-                                                <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[${themeConfig.ui.menuBg}] ${p.status === 'away' ? 'bg-slate-400' : 'bg-green-500'}`}></div>
+                <div className="animate-fade-in absolute right-0 top-full z-50 mt-2 w-72 rounded-xl border p-2 shadow-2xl" style={{ backgroundColor: themeConfig.ui.menuBg, borderColor: themeConfig.ui.border, color: themeConfig.ui.text }}>
+                    <div className="mb-1 border-b px-2 py-2" style={{ borderColor: themeConfig.ui.border }}>
+                        <h2 className="text-xs font-bold uppercase tracking-wider opacity-60">Room participants</h2>
+                        <p className="mt-1 text-xs opacity-45">Live location and availability</p>
+                    </div>
+                    <div className="custom-scrollbar mt-1 max-h-80 space-y-1 overflow-y-auto">
+                        {participants.map((participant) => {
+                            const isCurrent = participant.id === currentUserId;
+                            const isHost = participant.id === hostId;
+                            const isAway = participant.status === 'away' || participant.status === 'paused';
+                            return (
+                                <div key={participant.id} className={`group flex items-center justify-between rounded-lg p-2.5 hover:bg-white/5 ${isAway ? 'opacity-60' : ''}`}>
+                                    <div className="flex min-w-0 items-center gap-3">
+                                        <Avatar participant={participant} size="large" borderColor={isHost ? '#8b67e8' : themeConfig.ui.menuBg} />
+                                        <div className="min-w-0">
+                                            <div className="flex items-center gap-1.5 text-sm font-bold leading-none">
+                                                <span className="truncate">{participant.name}{isCurrent ? ' (You)' : ''}</span>
+                                                {isHost && <Crown className="h-3.5 w-3.5 shrink-0 text-yellow-500" aria-label="Host" />}
+                                                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: participant.color ?? '#8b67e8' }} aria-hidden="true" />
                                             </div>
-                                            <div className="truncate">
-                                                <div className="text-sm font-bold leading-none flex items-center gap-1.5">
-                                                    <span className="truncate">{p.name}</span>
-                                                    {isHost && <Crown className="w-3.5 h-3.5 text-yellow-500 shrink-0" />}
-                                                    <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: userColor }} title="Assigned Color" />
-                                                </div>
-                                                <div className="text-[10px] opacity-60 truncate mt-1 flex items-center gap-1.5">
-                                                    {p.status === 'away' ? 'Away' : 'Active'}
-                                                    <span className="opacity-30">•</span>
-                                                    <span className="capitalize">{p.activeTab || 'Editor'}</span>
-                                                </div>
+                                            <div className="mt-1 flex items-center gap-1.5 truncate text-xs opacity-60">
+                                                {isAway ? 'Away' : 'Active'} <span aria-hidden="true">·</span> <span className="capitalize">{participant.activeTab || 'editor'}</span>
                                             </div>
                                         </div>
-                                        <div className="flex gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                                            {p.status !== 'away' && (
-                                                <button
-                                                    onClick={() => onFollow(p.id)}
-                                                    className="p-1.5 hover:bg-blue-500/20 text-blue-400 rounded-lg transition"
-                                                    title={`Follow ${p.name}`}
-                                                >
-                                                    <Eye className="w-4 h-4" />
+                                    </div>
+                                    {!isCurrent && (
+                                        <div className="flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                                            {!isAway && (
+                                                <button onClick={() => onFollow(participant.id)} className="rounded-lg p-2 text-blue-400 transition hover:bg-blue-500/20" aria-label={`Follow ${participant.name}`}>
+                                                    <Eye className="h-4 w-4" aria-hidden="true" />
                                                 </button>
                                             )}
                                             {currentUserId === hostId && (
-                                                <button
-                                                    onClick={() => onKick(p.id)}
-                                                    className="p-1.5 hover:bg-red-500/20 text-red-400 rounded-lg transition"
-                                                    title={`Kick ${p.name}`}
-                                                >
-                                                    <UserMinus className="w-4 h-4" />
+                                                <button onClick={() => onKick(participant.id)} className="rounded-lg p-2 text-red-400 transition hover:bg-red-500/20" aria-label={`Remove ${participant.name}`}>
+                                                    <UserMinus className="h-4 w-4" aria-hidden="true" />
                                                 </button>
                                             )}
                                         </div>
-                                    </div>
-                                );
-                            })
-                        )}
+                                    )}
+                                </div>
+                            );
+                        })}
                     </div>
                 </div>
             )}

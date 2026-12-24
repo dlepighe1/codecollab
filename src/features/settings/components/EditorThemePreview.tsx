@@ -1,13 +1,12 @@
-import React from 'react';
 import { Check } from 'lucide-react';
 import { WorkspaceTheme } from '../../../types';
 import { WORKSPACE_THEME_CONFIG } from '../../../constants';
 
-export const EditorThemePreview = ({ theme, isActive, themeConfig }: any) => {
+export const EditorThemePreview = ({ theme, isActive }: { theme: WorkspaceTheme; isActive: boolean; themeConfig?: Record<string, string> }) => {
     const config = WORKSPACE_THEME_CONFIG[theme as WorkspaceTheme].ui;
 
     return (
-        <div className={`relative w-full h-32 rounded-xl border-2 transition-all overflow-hidden flex flex-col ${isActive ? 'border-blue-500 shadow-xl' : `border-transparent ring-1 ring-white/10 opacity-80 hover:opacity-100 hover:ring-white/30`}`}>
+        <div className={`relative flex h-32 w-full flex-col overflow-hidden rounded-xl border transition-opacity ${isActive ? 'border-[#1763ee] ring-1 ring-[#1763ee]' : 'border-transparent opacity-80 ring-1 ring-[var(--app-line)] hover:opacity-100 hover:ring-[var(--app-line-strong)]'}`}>
             <div className="flex h-full text-[4px]" style={{ background: config.bg, color: config.text }}>
                 {/* Mini Sidebar */}
                 <div className="w-[15%] h-full border-r flex flex-col pt-2 items-center gap-1" style={{ background: config.sidebar, borderColor: config.border }}>
@@ -34,10 +33,10 @@ export const EditorThemePreview = ({ theme, isActive, themeConfig }: any) => {
                     </div>
                 </div>
             </div>
-            <div className={`absolute bottom-0 inset-x-0 p-1.5 text-[10px] font-bold text-center backdrop-blur-md border-t bg-black/60 text-white border-white/5`}>
+            <div className="absolute inset-x-0 bottom-0 border-t border-white/10 bg-black/80 p-1.5 text-center text-[10px] font-bold text-white">
                 {WORKSPACE_THEME_CONFIG[theme as WorkspaceTheme].name}
             </div>
-            {isActive && <div className="absolute top-1 right-1 bg-blue-500 rounded-full p-0.5 z-10 shadow-sm"><Check className="w-3 h-3 text-white" /></div>}
+            {isActive && <div className="absolute right-1 top-1 z-10 grid h-6 w-6 place-items-center rounded-lg bg-[#1763ee] text-white"><Check className="h-3.5 w-3.5" /></div>}
         </div>
     );
 };

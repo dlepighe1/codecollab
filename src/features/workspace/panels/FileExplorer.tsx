@@ -195,6 +195,17 @@ export const FileTreeItem = ({
                     color: isActive ? themeConfig.ui.accent : themeConfig.ui.text,
                 }}
                 onClick={handleSelect}
+                role="button"
+                tabIndex={0}
+                aria-label={`${node.type === 'folder' ? 'Toggle folder' : 'Open file'} ${node.name}`}
+                aria-expanded={node.type === 'folder' ? isOpen : undefined}
+                onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        if (node.type === 'folder') setIsOpen(!isOpen); else onSelect(node);
+                    }
+                }}
                 onMouseEnter={(e) => !isActive && !isDragOver && (e.currentTarget.style.backgroundColor = `${themeConfig.ui.border}40`)}
                 onMouseLeave={(e) => !isActive && !isDragOver && (e.currentTarget.style.backgroundColor = 'transparent')}
                 onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(e, node.id, node.type); }}
@@ -219,6 +230,7 @@ export const FileTreeItem = ({
                     <input
                         ref={inputRef}
                         type="text"
+                        aria-label="Rename file or folder"
                         value={renameValue}
                         onChange={(e) => setRenameValue(e.target.value)}
                         onBlur={() => onRename(renameValue)}
@@ -232,6 +244,7 @@ export const FileTreeItem = ({
                     <span className="text-sm truncate flex-1 font-medium tracking-tight" style={{ opacity: isActive ? 1 : 0.8 }}>{node.name}</span>
                 )}
                 <button
+                    aria-label={`Actions for ${node.name}`}
                     className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-white/10 transition-opacity"
                     onClick={(e) => { e.stopPropagation(); onContextMenu(e, node.id, node.type); }}
                 >
