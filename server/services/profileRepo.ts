@@ -2,7 +2,7 @@
 // Supabase driver, chosen at startup — mirrors createExecutor()/createStore().
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Store } from './redis';
-import { type Plan, isPlan } from '../lib/entitlements';
+import { type Plan, defaultPlan, isPlan } from '../lib/entitlements';
 import { logger } from '../lib/logger';
 
 export interface Profile { userId: string; displayName: string; avatar?: string; plan: Plan; }
@@ -15,14 +15,13 @@ export interface UsageRow { date: string; runs: number; aiCalls: number; activeM
 export type UsageDelta = Partial<Pick<UsageRow, 'runs' | 'aiCalls' | 'activeMinutes'>>;
 
 export const DEFAULT_SETTINGS: Settings = {
-    // 'Default' is a valid key in both the client DashboardTheme/THEME_STYLES
-    // and WorkspaceTheme enums (src/types/index.ts).
-    appearance: { appTheme: 'Default', editorTheme: 'Default', myCursorColor: '#3b82f6', participantColors: ['#ef4444', '#10b981', '#f59e0b', '#a855f7', '#06b6d4', '#f97316'] },
+    appearance: { appTheme: 'Light', editorTheme: 'Default', myCursorColor: '#3b82f6', participantColors: ['#ef4444', '#10b981', '#f59e0b', '#a855f7', '#06b6d4', '#f97316'] },
     notifications: { notifyOnJoin: true },
     privacy: { requireJoinApproval: false },
 };
 
 export interface ProfileRepo {
+    health?(): Promise<{ ok: boolean; detail: string }>;
     upsertProfile(p: { userId: string; displayName?: string; avatar?: string }): Promise<void>;
     getProfile(userId: string): Promise<Profile | null>;
     getPlan(userId: string): Promise<Plan>;
@@ -44,17 +43,17 @@ export class StoreProfileRepo implements ProfileRepo {
             userId: p.userId,
             displayName: p.displayName ?? existing.displayName ?? '',
             avatar: p.avatar ?? existing.avatar ?? '',
-            plan: isPlan(existing.plan) ? existing.plan : 'free',
+            plan: isPlan(existing.plan) ? existing.plan : defaultPlan(),
         });
     }
     async getProfile(userId: string): Promise<Profile | null> {
         const h = await this.store.hGetAll(`profile:${userId}`);
         if (!h.userId) return null;
-        return { userId: h.userId, displayName: h.displayName, avatar: h.avatar || undefined, plan: isPlan(h.plan) ? h.plan : 'free' };
+        return { userId: h.userId, displayName: h.displayName, avatar: h.avatar || undefined, plan: isPlan(h.plan) ? h.plan : defaultPlan() };
     }
     async getPlan(userId: string): Promise<Plan> {
         const plan = await this.store.hGet(`profile:${userId}`, 'plan');
-        return isPlan(plan) ? plan : 'free';
+        return isPlan(plan) ? plan : defaultPlan();
     }
     async getSettings(userId: string): Promise<Settings> {
         const raw = await this.store.hGet(`settings:${userId}`, 'json');
@@ -92,6 +91,12 @@ export class SupabaseProfileRepo implements ProfileRepo {
     constructor(url: string, serviceRoleKey: string) {
         this.db = createClient(url, serviceRoleKey, { auth: { persistSession: false } });
     }
+    async health() {
+        try {
+            const { error } = await this.db.from('profiles').select('clerk_user_id').limit(1).abortSignal(AbortSignal.timeout(5000));
+            return { ok: !error, detail: error ? 'Profile database unavailable or migrations missing' : 'supabase' };
+        } catch { return { ok: false, detail: 'Profile database unreachable' }; }
+    }
     async upsertProfile(p: { userId: string; displayName?: string; avatar?: string }): Promise<void> {
         const { error } = await this.db.from('profiles').upsert(
             { clerk_user_id: p.userId, ...(p.displayName !== undefined && { display_name: p.displayName }), ...(p.avatar !== undefined && { avatar: p.avatar }) },
@@ -103,10 +108,10 @@ export class SupabaseProfileRepo implements ProfileRepo {
         const { data, error } = await this.db.from('profiles').select('*').eq('clerk_user_id', userId).maybeSingle();
         if (error) throw new Error(`supabase getProfile: ${error.message}`);
         if (!data) return null;
-        return { userId: data.clerk_user_id, displayName: data.display_name, avatar: data.avatar ?? undefined, plan: isPlan(data.plan) ? data.plan : 'free' };
+        return { userId: data.clerk_user_id, displayName: data.display_name, avatar: data.avatar ?? undefined, plan: isPlan(data.plan) ? data.plan : defaultPlan() };
     }
     async getPlan(userId: string): Promise<Plan> {
-        return (await this.getProfile(userId))?.plan ?? 'free';
+        return (await this.getProfile(userId))?.plan ?? defaultPlan();
     }
     async getSettings(userId: string): Promise<Settings> {
         const { data, error } = await this.db.from('settings').select('*').eq('user_id', userId).maybeSingle();
@@ -141,12 +146,23 @@ export class SupabaseProfileRepo implements ProfileRepo {
 }
 
 export function createProfileRepo(store: Store): ProfileRepo {
+    if (process.env.PROFILE_STORAGE === 'redis') return new StoreProfileRepo(store);
     const url = process.env.SUPABASE_URL;
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const key = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (process.env.DEV_MODE !== 'true' && (!!url !== !!key || (!!process.env.VITE_SUPABASE_URL && !url))) {
+        throw new Error('Incomplete server profile configuration: set SUPABASE_URL and SUPABASE_SECRET_KEY together, or remove Supabase settings to use durable Redis profiles.');
+    }
     if (url && key) {
         logger.info('using Supabase profile repo');
         return new SupabaseProfileRepo(url, key);
     }
-    logger.info('using Store-backed profile repo (SUPABASE_URL not set)');
+    // Easy trap: the client uses VITE_SUPABASE_URL, the server uses SUPABASE_URL.
+    // Defining only the VITE_ one looks configured but silently leaves every profile,
+    // setting, and usage counter on the store — say so instead of falling through quietly.
+    if (process.env.VITE_SUPABASE_URL && !url) {
+        logger.warn('VITE_SUPABASE_URL is set but SUPABASE_URL is not — the server needs the non-VITE name. Falling back to the store; profiles will not reach Supabase.');
+    }
+    if (url && !key) logger.warn('SUPABASE_URL is set without SUPABASE_SECRET_KEY; using the store-backed profile repo');
+    logger.info('using Store-backed profile repo (Supabase server credentials not set)');
     return new StoreProfileRepo(store);
 }

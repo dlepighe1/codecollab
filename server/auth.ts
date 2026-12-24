@@ -2,7 +2,16 @@ import { verifyToken } from '@clerk/backend';
 import type { Socket } from 'socket.io';
 import type { Request, Response, NextFunction } from 'express';
 import { logger } from './lib/logger';
-import { type Plan, isPlan } from './lib/entitlements';
+import { type Plan, defaultPlan, isPlan } from './lib/entitlements';
+
+declare module 'socket.io' {
+    interface SocketData {
+        userId: string;
+        userName: string;
+        plan: Plan;
+        connectedAt: number;
+    }
+}
 
 export interface Identity {
     userId: string;
@@ -21,7 +30,7 @@ export type AuthedRequest = Request & { userId?: string; plan?: Plan; userName?:
 export const isDevMode = () => process.env.DEV_MODE === 'true';
 
 // Clerk users get their plan from the profile repo; wired in index.ts at startup.
-let planResolver: (userId: string) => Promise<Plan> = async () => 'free';
+let planResolver: (userId: string) => Promise<Plan> = async () => defaultPlan();
 export const setPlanResolver = (fn: typeof planResolver) => { planResolver = fn; };
 
 // Pure: accepts a dev identity only in dev mode and only with the dev- prefix.
@@ -59,13 +68,14 @@ export async function resolveIdentity(input: AuthInput): Promise<Identity> {
     if (!input.token) throw new Error('missing auth token');
     const base = await verifyClerkToken(input.token);
     const plan = await planResolver(base.userId).catch((err) => {
-        logger.warn({ err, userId: base.userId }, 'plan resolution failed, defaulting to free');
-        return 'free' as const;
+        logger.warn({ err, userId: base.userId }, 'plan resolution failed, using configured default');
+        return defaultPlan();
     });
     return { ...base, plan };
 }
 
 // Socket.IO middleware: rejects the connection unless identity resolves.
+// Note: plan is fixed at handshake; the dev plan switcher affects sockets only after reconnect.
 export async function authenticateSocket(socket: Socket, next: (err?: Error) => void) {
     try {
         const identity = await resolveIdentity((socket.handshake.auth ?? {}) as AuthInput);

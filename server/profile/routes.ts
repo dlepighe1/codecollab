@@ -1,7 +1,7 @@
 import express, { Router } from 'express';
 import { z } from 'zod';
 import { authenticateRequest, type AuthedRequest } from '../auth';
-import { entitlementsFor, type Plan } from '../lib/entitlements';
+import { defaultPlan, entitlementsFor, type Plan } from '../lib/entitlements';
 import type { ProfileRepo, Settings } from '../services/profileRepo';
 import { logger } from '../lib/logger';
 
@@ -38,7 +38,7 @@ export function createProfileRouter(repo: ProfileRepo): Router {
                 await repo.upsertProfile({ userId, displayName: req.userName || undefined }).catch(err => logger.warn({ err }, 'profile upsert failed'));
             }
             // Repo down: degrade to a default free profile so entitlements still render; /settings surfaces the outage as 500 instead.
-            const profile = existing ?? (await repo.getProfile(userId)) ?? { userId, displayName: '', plan: 'free' as Plan };
+            const profile = existing ?? (await repo.getProfile(userId)) ?? { userId, displayName: '', plan: defaultPlan() as Plan };
             // Dev header plan and stored plan can disagree; entitlements already use req.plan, so mirror that in the response too.
             res.json({ profile: { ...profile, plan: req.plan ?? profile.plan }, entitlements: entitlementsFor(req.plan ?? profile.plan) });
         } catch (err) {

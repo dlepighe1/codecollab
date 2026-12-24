@@ -50,6 +50,10 @@ describe('normalizePistonResponse', () => {
 });
 
 describe('PistonExecutor', () => {
+    it('does not report ready when only some advertised runtimes are installed', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => [{ language: 'python', version: '3.12.0' }] }));
+        expect((await new PistonExecutor({ apiUrl: 'https://piston.test' }).health()).ok).toBe(false);
+    });
     afterEach(() => vi.unstubAllGlobals());
 
     it('posts language, version and file content, returning the normalized result', async () => {

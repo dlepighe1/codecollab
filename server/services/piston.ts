@@ -37,7 +37,7 @@ export function normalizePistonResponse(res: PistonResponse): ExecResult {
     const compile = res.compile;
     if (compile && compile.code !== 0 && compile.code !== null) {
         const stderr = compile.stderr || compile.output || 'Compilation failed';
-        return { stdout: '', stderr, exitCode: compile.code };
+        return { stdout: '', stderr, exitCode: compile.code, phase: 'compile' };
     }
 
     const run = res.run;
@@ -59,7 +59,29 @@ export interface PistonConfig {
 export class PistonExecutor implements CodeExecutor {
     constructor(private config: PistonConfig) {}
 
-    async execute({ language, code }: ExecRequest): Promise<ExecResult> {
+    // /runtimes is the cheapest endpoint that proves the engine is up AND has
+    // languages installed -- a fresh container answers but runs nothing.
+    async health(): Promise<{ ok: boolean; detail?: string }> {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5_000);
+        try {
+            const headers: Record<string, string> = {};
+            if (this.config.apiKey) headers['Authorization'] = this.config.apiKey;
+            const response = await fetch(`${this.config.apiUrl}/runtimes`, { headers, signal: controller.signal });
+            if (!response.ok) return { ok: false, detail: `HTTP ${response.status}` };
+            const runtimes = await response.json() as PistonRuntime[];
+            if (!Array.isArray(runtimes) || runtimes.length === 0) return { ok: false, detail: 'no runtimes installed' };
+            const missing = Object.values(RUNTIMES).filter(required => !runtimes.some(runtime => runtime.language === required.language && runtime.version === required.version));
+            if (missing.length) return { ok: false, detail: `Install supported runtimes: ${[...new Set(missing.map(runtime => `${runtime.language}@${runtime.version}`))].join(', ')}` };
+            return { ok: true, detail: `${runtimes.length} runtimes` };
+        } catch (err) {
+            return { ok: false, detail: (err as Error).message };
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+
+    async execute({ language, code, stdin }: ExecRequest): Promise<ExecResult> {
         const runtime = runtimeFor(language);
         if (!runtime) {
             return { stdout: '', stderr: `Unsupported language: ${language}`, exitCode: 1 };
@@ -78,6 +100,10 @@ export class PistonExecutor implements CodeExecutor {
                     language: runtime.language,
                     version: runtime.version,
                     files: [{ content: code }],
+                    stdin: stdin ?? "",
+                    run_timeout: 3000,
+                    compile_timeout: 10000,
+                    run_memory_limit: 256000000,
                 }),
                 signal: controller.signal,
             });

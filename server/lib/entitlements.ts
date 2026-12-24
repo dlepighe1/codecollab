@@ -15,4 +15,5 @@ const MAP: Record<Plan, Entitlements> = {
 };
 
 export const isPlan = (v: unknown): v is Plan => v === 'free' || v === 'pro';
-export const entitlementsFor = (plan: Plan): Entitlements => MAP[isPlan(plan) ? plan : 'free'];
+export const defaultPlan = (): Plan => isPlan(process.env.DEFAULT_PLAN) ? process.env.DEFAULT_PLAN : 'free';
+export const entitlementsFor = (plan: Plan): Entitlements => MAP[isPlan(plan) ? plan : defaultPlan()];

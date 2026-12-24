@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { InMemoryStore } from '../services/redis';
 import { StoreProfileRepo, SupabaseProfileRepo, createProfileRepo, DEFAULT_SETTINGS, type ProfileRepo } from '../services/profileRepo';
 
@@ -55,7 +55,7 @@ describe('StoreProfileRepo', () => {
         first.appearance.appTheme = 'corrupted';
         first.appearance.participantColors.length = 0;
         expect(await repo.getSettings('user_1')).toEqual(DEFAULT_SETTINGS);
-        expect(DEFAULT_SETTINGS.appearance.appTheme).toBe('Default');
+        expect(DEFAULT_SETTINGS.appearance.appTheme).toBe('Light');
         expect(DEFAULT_SETTINGS.appearance.participantColors.length).toBeGreaterThan(0);
     });
 
@@ -69,6 +69,8 @@ describe('StoreProfileRepo', () => {
 });
 
 describe('createProfileRepo', () => {
+    beforeEach(() => { vi.stubEnv('VITE_SUPABASE_URL', ''); vi.stubEnv('SUPABASE_SECRET_KEY', ''); });
+    afterEach(() => vi.unstubAllEnvs());
     const savedUrl = process.env.SUPABASE_URL;
     const savedKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
