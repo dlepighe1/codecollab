@@ -7,7 +7,9 @@ import { logger } from '../lib/logger';
 
 const putProfileSchema = z.object({
     displayName: z.string().min(1).max(60).optional(),
-    avatar: z.string().url().max(300).optional(),
+    // Same rule as join-room in validation.ts: a stored avatar that rooms refuse would
+    // lock its owner out of every room. Empty clears it.
+    avatar: z.union([z.literal(''), z.url({ protocol: /^https$/ }).max(512)]).optional(),
 }).refine(v => v.displayName !== undefined || v.avatar !== undefined, { message: 'at least one field required' });
 
 const settingsSchema = z.object({
@@ -50,7 +52,11 @@ export function createProfileRouter(repo: ProfileRepo): Router {
     router.put('/profile', async (req: AuthedRequest, res) => {
         try {
             const parsed = putProfileSchema.safeParse(req.body);
-            if (!parsed.success) { res.status(400).json({ error: 'invalid profile' }); return; }
+            if (!parsed.success) {
+                const badAvatar = parsed.error.issues.some((issue) => issue.path[0] === 'avatar');
+                res.status(400).json({ error: badAvatar ? 'Avatar must be an https:// link.' : 'invalid profile' });
+                return;
+            }
             await repo.upsertProfile({ userId: req.userId!, ...parsed.data });
             res.status(204).end();
         } catch (err) {

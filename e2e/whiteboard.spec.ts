@@ -20,6 +20,7 @@ async function draw(page: Page, offset: number) {
 }
 
 test('whiteboard drawings reach a late joiner, survive offline edits and reload', async ({ browser }) => {
+  test.skip(!!process.env.E2E_SHOWCASE, 'The showcase build has no whiteboard.');
   test.setTimeout(180000);
   const first = await browser.newContext();
   const second = await browser.newContext();

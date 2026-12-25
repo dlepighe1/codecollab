@@ -61,7 +61,10 @@ function contract(make: (max: number, now: () => number) => CapacityGate) {
 describe('MemoryCapacityGate', () => contract((max, now) => new MemoryCapacityGate(max, { now })));
 
 describe.skipIf(!process.env.REDIS_TEST_URL)('RedisCapacityGate (integration)', () => {
-    const store = new RedisStore(process.env.REDIS_TEST_URL!);
+    // Its own database: redisStore.test.ts runs in parallel and flushes the shared one.
+    const url = new URL(process.env.REDIS_TEST_URL!);
+    url.pathname = '/11';
+    const store = new RedisStore(url.href);
     beforeAll(() => store.connect());
     afterAll(() => store.close());
     beforeEach(async () => { await store.client().del('{capacity}:seats', '{capacity}:line', '{capacity}:waiting', '{capacity}:arrivals'); });

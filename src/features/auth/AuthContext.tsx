@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, ReactNode, useCallback } fr
 import { User, UserTier } from '../../types';
 import { isDevMode as checkDevMode, isClerkConfigured } from '../../lib/clerk';
 import { normalizeAppTheme } from '../../lib/appTheme';
+import { signOutOfProvider } from './tokenBridge';
 
 interface AuthContextType {
   isAuthReady: boolean;
@@ -86,8 +87,15 @@ export const AuthProvider = ({ children }: { children?: ReactNode }) => {
   };
 
   const logout = () => {
+    const previous = user;
     setUser(null);
     localStorage.removeItem('codecollab_auth');
+    // Clearing local state alone leaves the Clerk session alive, and a reload would sign
+    // the user straight back in. If ending it fails, show that they are still signed in.
+    signOutOfProvider().catch((err) => {
+      console.error('[Auth] sign-out failed', err);
+      setUser(previous);
+    });
   };
 
   const updateTier = (tier: UserTier) => {

@@ -401,7 +401,9 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
     const emitLine = (type: TerminalLine['type'], text: string) => {
         const line: TerminalLine = { type, text };
         setTerminalOutput(prev => [...prev.slice(-499), line]);
-        socket?.emit('terminal:output', { roomId, line });
+        // The server drops lines over 10,000 characters, so shorten what others receive.
+        const shared = text.length > 10_000 ? `${text.slice(0, 9_900)}\n… (shortened; run the file to see all output)` : text;
+        socket?.emit('terminal:output', { roomId, line: { type, text: shared } });
     };
 
     const handleRunCode = async (targetFile: FileNode | null | undefined) => {

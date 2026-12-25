@@ -15,6 +15,8 @@ import { createAIProvider } from './ai/provider';
 import { createAIRouter } from './ai/routes';
 import { authenticateSocket, setPlanResolver } from './auth';
 import { registerRoomHandlers } from './rooms';
+import { createAdminRouter } from './admin/routes';
+import { createDirectory } from './admin/directory';
 import { createCollabServer, flushAllDocuments, persistenceHealth, INSTANCE_ID, revokeCollabConnections } from './collab';
 import { createProfileRepo } from './services/profileRepo';
 import { createProfileRouter } from './profile/routes';
@@ -163,8 +165,7 @@ app.get('/health', async (_req, res) => {
     res.json({ ok: true, storage: storage.detail });
 });
 
-app.get('/ready', async (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
+const readiness = async () => {
     const [storage, exec, workers, profiles, load] = await Promise.all([checkStore(), checkExecutor(), checkWorkers(), checkProfiles(), checkCapacity()]);
     const persistence = persistenceHealth();
     const dependencies = {
@@ -178,7 +179,7 @@ app.get('/ready', async (_req, res) => {
         persistence: { ok: !persistence.degraded, detail: `${persistence.consecutiveStoreFailures} consecutive store failures` },
     };
     const ready = Object.values(dependencies).every((d) => d.ok);
-    res.status(ready ? 200 : 503).json({
+    return {
         ok: ready,
         instance: INSTANCE_ID,
         multiInstance: isMultiInstance,
@@ -191,12 +192,25 @@ app.get('/ready', async (_req, res) => {
             execution: executor instanceof DisabledExecutor ? 'disabled' : executor instanceof MockExecutor ? 'mock' : (process.env.EXECUTOR || 'piston'),
         },
         deployment: { mode: process.env.DEPLOYMENT_MODE || 'full', release, authentication: isDevMode ? 'development' : 'clerk' },
-    });
+    };
+};
+app.get('/ready', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const report = await readiness();
+    res.status(report.ok ? 200 : 503).json(report);
 });
 
 app.use('/api/challenges', createChallengeRouter(store, execQueue, async () => !(executor instanceof MockExecutor) && !(executor instanceof DisabledExecutor) && (await checkExecutor()).ok && (await checkWorkers()).ok));
 
 app.use('/api/ai', createAIRouter(store, aiProvider, profileRepo));
+const server = http.createServer(app);
+const io = new Server(server, {
+    cors: { origin: corsOrigin, methods: ['GET', 'POST'] },
+    maxHttpBufferSize: 128_000,
+    allowRequest: (req, callback) => callback(null, !shuttingDown && originAllowed(req.headers.origin)),
+});
+// Here because admin actions reach live connections. The error handler stays last.
+app.use('/api/admin', createAdminRouter({ store, repo: profileRepo, io, hocuspocus, readiness, directory: createDirectory() }));
 app.use('/api', createProfileRouter(profileRepo));
 app.use((err: { status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     logger.error({ err }, 'HTTP request failed');
@@ -205,12 +219,6 @@ app.use((err: { status?: number }, _req: express.Request, res: express.Response,
     res.status(status).json({ error: status === 413 ? 'Request is too large.' : 'Request could not be completed. Please retry.' });
 });
 
-const server = http.createServer(app);
-const io = new Server(server, {
-    cors: { origin: corsOrigin, methods: ['GET', 'POST'] },
-    maxHttpBufferSize: 128_000,
-    allowRequest: (req, callback) => callback(null, !shuttingDown && originAllowed(req.headers.origin)),
-});
 io.on('collab:revoke', (roomId: string, userId?: string) => revokeCollabConnections(hocuspocus, roomId, userId));
 
 // Cross-instance broadcasting. Without it, io.to(room).emit() only ever reaches the

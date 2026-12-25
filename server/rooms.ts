@@ -51,6 +51,74 @@ function coordinationFor(store: Store) {
     return coordination;
 }
 
+// Look a socket up by id ANYWHERE on the cluster. io.sockets.sockets is this
+// process's map only, so on a second instance an approved joiner connected to
+// another node simply looked "no longer connected" and was silently dropped.
+// fetchSockets() goes through the adapter and returns a RemoteSocket for them.
+async function findSocket(io: Server, socketId: string): Promise<AdmittableSocket | undefined> {
+    const local = io.sockets.sockets.get(socketId);
+    if (local) return local as unknown as AdmittableSocket;
+    const [remote] = await io.in(socketId).fetchSockets();
+    return remote as unknown as AdmittableSocket | undefined;
+}
+
+function revokeEverywhere(io: Server, store: Store, hocuspocus: Hocuspocus, roomId: string, memberId?: string) {
+    revokeCollabConnections(hocuspocus, roomId, memberId);
+    if (store instanceof RedisStore) io.serverSideEmit('collab:revoke', roomId, memberId);
+}
+
+/** Closes a room for everyone and erases it. Callers check who may do this. */
+export async function endRoom(io: Server, store: Store, hocuspocus: Hocuspocus, roomId: string, reason: string): Promise<void> {
+    // Tell anyone still waiting for approval that the room is gone.
+    const pendingMap = await store.hGetAll(`room:${roomId}:pending`);
+    for (const raw of Object.values(pendingMap)) {
+        try {
+            const pending = JSON.parse(raw);
+            (await findSocket(io, pending.socketId))?.emit('join-denied', { roomId, reason });
+        } catch { /* corrupted entry — nothing to notify */ }
+    }
+    const roomUsers = await store.hGetAll(`room:${roomId}:users`);
+    for (const memberId of Object.keys(roomUsers)) {
+        await store.sRem(`user:${memberId}:rooms`, roomId);
+    }
+    // Tombstone first, THEN close and unload. unloadDocument() refuses to
+    // run while a debounced store is still pending, so closing connections
+    // alone does not guarantee the document is gone -- a store queued
+    // before the delete would otherwise land afterwards and leave an orphan
+    // room:<id>:state behind. The tombstone makes that late write a no-op.
+    markRoomEnded(roomId);
+    await tombstoneRoom(store, roomId);
+    hocuspocus.closeConnections(roomId);
+    const liveDocument = hocuspocus.documents.get(roomId);
+    if (liveDocument) await hocuspocus.unloadDocument(liveDocument).catch((err) => logger.warn({ err, roomId }, 'failed to unload room document'));
+    for (const suffix of ['pending', 'config', 'state', 'users', 'slots', 'removed']) await store.del(`room:${roomId}:${suffix}`);
+    revokeEverywhere(io, store, hocuspocus, roomId);
+    io.to(roomId).emit('session-ended');
+    // Otherwise they still count as members, and a late event could recreate the room.
+    io.in(roomId).socketsLeave(roomId);
+}
+
+/** Takes someone out of every room, ending the ones they host. For account deletion. */
+export async function removeUserFromRooms(io: Server, store: Store, hocuspocus: Hocuspocus, userId: string): Promise<void> {
+    const { lock } = coordinationFor(store);
+    // First, so nothing they send can recreate a membership.
+    for (const s of await io.fetchSockets()) if (s.data.userId === userId) s.disconnect(true);
+    for (const roomId of await store.sMembers(`user:${userId}:rooms`)) {
+        if (await store.hGet(`room:${roomId}:config`, 'hostId') === userId) {
+            await endRoom(io, store, hocuspocus, roomId, 'This room was closed.');
+            continue;
+        }
+        // Same lock as admission and disconnect cleanup, which rewrite the membership.
+        await lock.runExclusive(`room-admission:${roomId}`, async () => {
+            await store.hDel(`room:${roomId}:users`, userId);
+            await store.hDel(`room:${roomId}:slots`, userId);
+        });
+        revokeEverywhere(io, store, hocuspocus, roomId, userId);
+        io.to(roomId).emit('user:left', { userId, userName: '' });
+    }
+    await store.del(`user:${userId}:rooms`);
+}
+
 export function registerRoomHandlers(io: Server, socket: Socket, store: Store, execQueue: ExecQueue, profileRepo: ProfileRepo, hocuspocus: Hocuspocus) {
     const userId = socket.data.userId;
     const userName = socket.data.userName;
@@ -59,10 +127,7 @@ export function registerRoomHandlers(io: Server, socket: Socket, store: Store, e
 
     // Membership = joined via join-room (socket.join). In-memory, no Redis hit per event.
     const isMember = (roomId: string) => socket.rooms.has(roomId);
-    const revoke = (roomId: string, memberId?: string) => {
-        revokeCollabConnections(hocuspocus, roomId, memberId);
-        if (store instanceof RedisStore) io.serverSideEmit('collab:revoke', roomId, memberId);
-    };
+    const revoke = (roomId: string, memberId?: string) => revokeEverywhere(io, store, hocuspocus, roomId, memberId);
 
     // Redis keeps a hash's TTL across field writes, so refreshing on every touch is
     // what actually keeps an active room alive. `pending` is excluded: it has its own
@@ -219,36 +284,7 @@ export function registerRoomHandlers(io: Server, socket: Socket, store: Store, e
             await store.sRem(`user:${userId}:rooms`, roomId);
             const config = await store.hGetAll(`room:${roomId}:config`);
             if (config && config.hostId === userId) {
-                // Tell anyone still waiting for approval that the room is gone.
-                const pendingMap = await store.hGetAll(`room:${roomId}:pending`);
-                for (const raw of Object.values(pendingMap)) {
-                    try {
-                        const pending = JSON.parse(raw);
-                        (await socketById(pending.socketId))?.emit('join-denied', { roomId, reason: 'This room was closed by the host.' });
-                    } catch { /* corrupted entry — nothing to notify */ }
-                }
-                const roomUsers = await store.hGetAll(`room:${roomId}:users`);
-                for (const memberId of Object.keys(roomUsers)) {
-                    await store.sRem(`user:${memberId}:rooms`, roomId);
-                }
-                // Tombstone first, THEN close and unload. unloadDocument() refuses to
-                // run while a debounced store is still pending, so closing connections
-                // alone does not guarantee the document is gone -- a store queued
-                // before the delete would otherwise land afterwards and leave an orphan
-                // room:<id>:state behind. The tombstone makes that late write a no-op.
-                markRoomEnded(roomId);
-                await tombstoneRoom(store, roomId);
-                hocuspocus.closeConnections(roomId);
-                const liveDocument = hocuspocus.documents.get(roomId);
-                if (liveDocument) await hocuspocus.unloadDocument(liveDocument).catch((err) => log.warn({ err, roomId }, 'failed to unload room document'));
-                await store.del(`room:${roomId}:pending`);
-                await store.del(`room:${roomId}:config`);
-                await store.del(`room:${roomId}:state`);
-                await store.del(`room:${roomId}:users`);
-                await store.del(`room:${roomId}:slots`);
-                await store.del(`room:${roomId}:removed`);
-                revoke(roomId);
-                io.to(roomId).emit('session-ended');
+                await endRoom(io, store, hocuspocus, roomId, 'This room was closed by the host.');
                 log.info({ roomId }, 'host deleted room');
             } else {
                 await store.hDel(`room:${roomId}:users`, userId);
@@ -258,16 +294,7 @@ export function registerRoomHandlers(io: Server, socket: Socket, store: Store, e
         } catch (err) { log.error({ err, roomId }, 'delete-room failed'); }
     }));
 
-    // Look a socket up by id ANYWHERE on the cluster. io.sockets.sockets is this
-    // process's map only, so on a second instance an approved joiner connected to
-    // another node simply looked "no longer connected" and was silently dropped.
-    // fetchSockets() goes through the adapter and returns a RemoteSocket for them.
-    const socketById = async (socketId: string): Promise<AdmittableSocket | undefined> => {
-        const local = io.sockets.sockets.get(socketId);
-        if (local) return local as unknown as AdmittableSocket;
-        const [remote] = await io.in(socketId).fetchSockets();
-        return remote as unknown as AdmittableSocket | undefined;
-    };
+    const socketById = (socketId: string) => findSocket(io, socketId);
 
     // Single admission path, shared by the direct join and the host-approved join.
     // Takes the ADMITTING socket explicitly: for a direct join that's the joiner's own

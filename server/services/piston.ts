@@ -24,6 +24,7 @@ interface PistonStage {
     stderr: string;
     code: number | null;
     signal?: string | null;
+    status?: string | null; // why Piston stopped it, see STOPPED
     output: string;
 }
 
@@ -31,6 +32,12 @@ interface PistonResponse {
     run: PistonStage;
     compile?: PistonStage;
 }
+
+const STOPPED: Record<string, string> = {
+    TO: 'Time limit exceeded. The program was stopped.',
+    OL: 'Output limit exceeded. The program printed too much and was stopped.',
+    EL: 'Output limit exceeded. The program printed too many errors and was stopped.',
+};
 
 export function normalizePistonResponse(res: PistonResponse): ExecResult {
     // A failed compile stage means the program never ran — surface it directly.
@@ -45,7 +52,11 @@ export function normalizePistonResponse(res: PistonResponse): ExecResult {
     let stderr = run?.stderr ?? '';
     const exitCode = run?.code ?? 1;
     // No exit code but a signal == killed (e.g. timeout/OOM). Make it legible.
-    if (run?.code == null && run?.signal && !stderr) {
+    const stopped = STOPPED[run?.status ?? ''];
+    if (run?.code == null && stopped) {
+        // When Piston aborts its own sandbox, the sandbox adds a line about it.
+        stderr = [stderr.replace(/^Sandbox keeper received fatal signal \d+\n?/m, ''), stopped].filter(Boolean).join('\n');
+    } else if (run?.code == null && run?.signal && !stderr) {
         stderr = `Process terminated (${run.signal})`;
     }
     return { stdout, stderr, exitCode };
@@ -101,8 +112,8 @@ export class PistonExecutor implements CodeExecutor {
                     version: runtime.version,
                     files: [{ content: code }],
                     stdin: stdin ?? "",
-                    run_timeout: 3000,
-                    compile_timeout: 10000,
+                    // No time limits here: they are set per language in Piston's own config
+                    // (docker/piston/docker-compose.yml), and it rejects any request above them.
                     run_memory_limit: 256000000,
                 }),
                 signal: controller.signal,

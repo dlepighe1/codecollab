@@ -38,6 +38,9 @@ services:
         sync: false
       - key: CLERK_SECRET_KEY
         sync: false
+      # Clerk user IDs allowed into the admin site; empty means nobody.
+      - key: ADMIN_USER_IDS
+        sync: false
       - key: EXECUTOR
         value: disabled
       # Add optional executor, Supabase and AI credentials only when enabling them.

@@ -33,6 +33,17 @@ export function runStoreContract(make: () => Store, reset?: () => Promise<void>)
         expect(await s.exists('k')).toBe(0);
     });
 
+    it('findKeys matches prefix and suffix literally, across key types', async () => {
+        const s = make();
+        await Promise.all(Array.from({ length: 600 }, (_, i) => s.hSet(`room:r${i}:config`, 'f', 'v')));
+        await s.hSet('room:r1:users', 'f', 'v');
+        await s.sAdd('user:a*:rooms', 'x');
+        await s.sAdd('user:ab:rooms', 'x');
+        expect(await s.findKeys('room:', ':config')).toHaveLength(600);
+        expect(await s.findKeys('user:a*')).toEqual(['user:a*:rooms']);
+        expect(await s.findKeys('nothing:')).toEqual([]);
+    });
+
     it('hIncrBy creates the field at 0+by and accumulates across calls', async () => {
         const s = make();
         expect(await s.hIncrBy('h', 'n', 3)).toBe(3);

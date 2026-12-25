@@ -29,6 +29,11 @@ export interface ProfileRepo {
     putSettings(userId: string, s: Settings): Promise<void>;
     incrementUsage(userId: string, delta: UsageDelta): Promise<void>;
     getUsage(userId: string, days: number): Promise<UsageRow[]>;
+    /** Name or id contains `query`; ordered by name. */
+    listProfiles(query: string, limit: number): Promise<{ profiles: Profile[]; total: number }>;
+    setPlan(userId: string, plan: Plan): Promise<void>;
+    /** Erases the profile, settings and usage history. */
+    deleteUser(userId: string): Promise<void>;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -83,6 +88,21 @@ export class StoreProfileRepo implements ProfileRepo {
             }
         }
         return rows;
+    }
+    async listProfiles(query: string, limit: number) {
+        const needle = query.toLowerCase();
+        const keys = await this.store.findKeys('profile:');
+        const all = await Promise.all(keys.map((key) => this.getProfile(key.slice('profile:'.length))));
+        const matches = all.filter((p): p is Profile => !!p && `${p.displayName}\n${p.userId}`.toLowerCase().includes(needle))
+            .sort((a, b) => a.displayName.localeCompare(b.displayName) || a.userId.localeCompare(b.userId));
+        return { profiles: matches.slice(0, limit), total: matches.length };
+    }
+    async setPlan(userId: string, plan: Plan): Promise<void> {
+        await this.store.hSet(`profile:${userId}`, 'plan', plan);
+    }
+    async deleteUser(userId: string): Promise<void> {
+        const usage = await this.store.findKeys(`usage:${userId}:`);
+        for (const key of [...usage, `settings:${userId}`, `profile:${userId}`]) await this.store.del(key);
     }
 }
 
@@ -142,6 +162,25 @@ export class SupabaseProfileRepo implements ProfileRepo {
         const { data, error } = await this.db.from('usage_daily').select('*').eq('user_id', userId).gte('date', since).order('date', { ascending: false });
         if (error) throw new Error(`supabase getUsage: ${error.message}`);
         return (data ?? []).map(r => ({ date: r.date, runs: r.runs, aiCalls: r.ai_calls, activeMinutes: r.active_minutes }));
+    }
+    async listProfiles(query: string, limit: number) {
+        let request = this.db.from('profiles').select('*', { count: 'exact' }).order('display_name').order('clerk_user_id').limit(limit);
+        // Quoted so commas, dots and brackets in a search are text, not filter syntax.
+        const text = query.replace(/["\\]/g, '');
+        if (text) request = request.or(`display_name.ilike."%${text}%",clerk_user_id.ilike."%${text}%"`);
+        const { data, error, count } = await request;
+        if (error) throw new Error(`supabase listProfiles: ${error.message}`);
+        const profiles = (data ?? []).map((row) => ({ userId: row.clerk_user_id, displayName: row.display_name, avatar: row.avatar ?? undefined, plan: isPlan(row.plan) ? row.plan : defaultPlan() }));
+        return { profiles, total: count ?? profiles.length };
+    }
+    async setPlan(userId: string, plan: Plan): Promise<void> {
+        const { error } = await this.db.from('profiles').update({ plan }).eq('clerk_user_id', userId);
+        if (error) throw new Error(`supabase setPlan: ${error.message}`);
+    }
+    async deleteUser(userId: string): Promise<void> {
+        // settings and usage_daily cascade.
+        const { error } = await this.db.from('profiles').delete().eq('clerk_user_id', userId);
+        if (error) throw new Error(`supabase deleteUser: ${error.message}`);
     }
 }
 

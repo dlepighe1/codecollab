@@ -29,5 +29,5 @@
     "noEmit": true,
     "strict": true
   },
-  "include": ["src", "server"]
+  "include": ["src", "server", "admin/src"]
 }

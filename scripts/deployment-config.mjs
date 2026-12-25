@@ -10,7 +10,7 @@ export function validateDeployment(env, scope = 'all') {
                 (originOnly && url.origin !== value)) throw new Error();
         } catch { errors.push(`${name} must be an explicit public ${protocol.slice(0, -1).toUpperCase()} ${originOnly ? 'origin' : 'URL'}`); }
     };
-    if (scope !== 'client') {
+    if (scope === 'all' || scope === 'server') {
         for (const name of ['CLERK_SECRET_KEY', 'REDIS_URL', 'ALLOWED_ORIGINS']) requireValue(name);
         if (env.DEV_MODE !== 'false') errors.push('DEV_MODE must be false');
         for (const name of ['ALLOW_IN_MEMORY_STORE', 'ALLOW_MOCK_EXECUTOR', 'QUOTA_FAIL_OPEN']) {
@@ -41,8 +41,8 @@ export function validateDeployment(env, scope = 'all') {
         requireValue('VITE_CLERK_PUBLISHABLE_KEY');
         if (env.VITE_DEV_MODE !== 'false') errors.push('VITE_DEV_MODE must be false');
         publicUrl('VITE_SOCKET_URL', env.VITE_SOCKET_URL, 'https:', true);
-        if (env.VITE_HOCUSPOCUS_URL) publicUrl('VITE_HOCUSPOCUS_URL', env.VITE_HOCUSPOCUS_URL, 'wss:');
-        if (env.VITE_ENABLE_WHITEBOARD !== 'false') requireValue('VITE_TLDRAW_LICENSE_KEY');
+        if (scope !== 'admin' && env.VITE_HOCUSPOCUS_URL) publicUrl('VITE_HOCUSPOCUS_URL', env.VITE_HOCUSPOCUS_URL, 'wss:');
+        if (scope !== 'admin' && env.VITE_ENABLE_WHITEBOARD !== 'false') requireValue('VITE_TLDRAW_LICENSE_KEY');
     }
     return [...new Set(errors)];
 }

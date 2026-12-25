@@ -28,6 +28,11 @@ describe('deployment configuration', () => {
         expect(validateDeployment({ VITE_DEV_MODE: 'false', VITE_CLERK_PUBLISHABLE_KEY: 'pk-test', VITE_SOCKET_URL: 'https://api.example.org', VITE_ENABLE_WHITEBOARD: 'false' }, 'client')).toEqual([]);
         expect(validateDeployment({ ...configuration, VITE_ENABLE_WHITEBOARD: 'true' }, 'client')).toContain('VITE_TLDRAW_LICENSE_KEY is required');
     });
+    it('asks the admin site only for what it uses', () => {
+        const admin = { VITE_DEV_MODE: 'false', VITE_CLERK_PUBLISHABLE_KEY: 'pk-test', VITE_SOCKET_URL: 'https://api.example.org' };
+        expect(validateDeployment(admin, 'admin')).toEqual([]);
+        expect(validateDeployment({ ...admin, VITE_DEV_MODE: 'true' }, 'admin')).toEqual(['VITE_DEV_MODE must be false']);
+    });
     it('does not execute or simulate code in disabled mode', async () => {
         vi.stubEnv('EXECUTOR', 'disabled'); vi.stubEnv('DEV_MODE', 'false'); vi.stubEnv('DEPLOYMENT_MODE', 'showcase');
         const executor = createExecutor();

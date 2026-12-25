@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Bell, Check, ChevronRight, Clock3, Code2, CreditCard, Gauge, LogOut, Mail, Moon, Save, ShieldCheck, Sun, UserRound } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AppLayout } from '../../components/ui/Layout';
-import { apiFetch } from '../../lib/api';
+import { ApiError, apiFetch } from '../../lib/api';
 import type { DashboardTheme } from '../../types';
 import { useAuth } from '../auth/hooks/useAuth';
 import { useServerSettings } from '../settings/useServerSettings';
@@ -53,7 +53,7 @@ export const AccountPage = () => {
             await apiFetch('/api/profile', { method: 'PUT', body: JSON.stringify({ displayName: name.trim(), avatar: avatar.trim() }) });
             updateProfile({ name: name.trim(), avatar: avatar.trim() });
             setProfileStatus('Saved');
-        } catch { setProfileStatus('Could not save. Try again.'); }
+        } catch (error) { setProfileStatus(error instanceof ApiError && error.status === 400 ? error.message : 'Could not save. Try again.'); }
         finally { setSavingProfile(false); }
     };
 

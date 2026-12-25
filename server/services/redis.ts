@@ -19,6 +19,8 @@ export interface Store {
     sRem(key: string, member: string): Promise<number>;
     incr(key: string): Promise<number>;
     expire(key: string, seconds: number): Promise<number>;
+    /** Every key with this prefix and suffix. Walks the whole keyspace: admin use only. */
+    findKeys(prefix: string, suffix?: string): Promise<string[]>;
 }
 
 export class InMemoryStore implements Store {
@@ -148,6 +150,13 @@ export class InMemoryStore implements Store {
         this.expiries.set(key, Date.now() + seconds * 1000);
         return 1;
     }
+
+    async findKeys(prefix: string, suffix = ''): Promise<string[]> {
+        const keys = [...this.hashes.keys(), ...this.sets.keys(), ...this.strings.keys()];
+        for (const key of keys) this.evictIfExpired(key);
+        return keys.filter((key) => key.startsWith(prefix) && key.endsWith(suffix)
+            && (this.hashes.has(key) || this.sets.has(key) || this.strings.has(key)));
+    }
 }
 
 // Self-hosted Redis over a normal TCP connection (no per-request REST cap, and
@@ -209,6 +218,19 @@ export class RedisStore implements Store {
     async sRem(key: string, member: string): Promise<number> { return this.redis.srem(key, member); }
     async incr(key: string): Promise<number> { return this.redis.incr(key); }
     async expire(key: string, seconds: number): Promise<number> { return this.redis.expire(key, seconds); }
+
+    // SCAN, not KEYS: it never blocks the server for other users. It can repeat a key.
+    async findKeys(prefix: string, suffix = ''): Promise<string[]> {
+        const literal = (part: string) => part.replace(/[\\*?[\]]/g, '\\$&');
+        const found = new Set<string>();
+        let cursor = '0';
+        do {
+            const [next, keys] = await this.redis.scan(cursor, 'MATCH', `${literal(prefix)}*${literal(suffix)}`, 'COUNT', 500);
+            for (const key of keys) found.add(key);
+            cursor = next;
+        } while (cursor !== '0');
+        return [...found];
+    }
 }
 
 export async function createStore(): Promise<Store> {

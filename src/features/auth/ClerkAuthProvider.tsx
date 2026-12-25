@@ -1,18 +1,22 @@
 import React, { useEffect } from 'react';
 import { isClerkConfigured, CLERK_PUBLISHABLE_KEY } from '../../lib/clerk';
 import { ClerkProvider, useAuth as useClerkAuth, useUser } from '@clerk/clerk-react';
-import { registerGetToken } from './tokenBridge';
+import { registerGetToken, registerSignOut } from './tokenBridge';
 import { useAuth } from './hooks/useAuth';
 import { apiFetch } from '../../lib/api';
 import type { User } from '../../types';
 import { normalizeAppTheme } from '../../lib/appTheme';
 
 const TokenBridge = () => {
-    const { getToken } = useClerkAuth();
+    const { getToken, signOut } = useClerkAuth();
     useEffect(() => {
         registerGetToken(getToken);
         return () => registerGetToken(null);
     }, [getToken]);
+    useEffect(() => {
+        registerSignOut(() => signOut());
+        return () => registerSignOut(null);
+    }, [signOut]);
     return null;
 };
 
@@ -39,11 +43,13 @@ export const ClerkUserSync = () => {
         (async () => {
             let plan: string = 'free';
             let displayName = clerkUser.fullName || clerkUser.username || 'User';
+            let avatar = clerkUser.imageUrl;
             let dashboardTheme = normalizeAppTheme(undefined);
             try {
-                const { profile } = await apiFetch<{ profile: { plan: string; displayName: string } }>('/api/profile', { signal: AbortSignal.timeout(8000) });
+                const { profile } = await apiFetch<{ profile: { plan: string; displayName: string; avatar?: string } }>('/api/profile', { signal: AbortSignal.timeout(8000) });
                 plan = profile.plan;
                 if (profile.displayName) displayName = profile.displayName;
+                if (profile.avatar) avatar = profile.avatar;
             } catch {
                 // Offline / profile store unreachable: fall back to Clerk fields + free tier.
             }
@@ -59,7 +65,7 @@ export const ClerkUserSync = () => {
                 name: displayName,
                 username: clerkUser.username || clerkUser.id,
                 email: clerkUser.primaryEmailAddress?.emailAddress || '',
-                avatar: clerkUser.imageUrl,
+                avatar,
                 tier: plan === 'pro' ? 'Pro' : 'Free',
                 dashboardTheme,
             } as User);

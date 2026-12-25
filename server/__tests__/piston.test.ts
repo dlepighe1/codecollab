@@ -41,6 +41,19 @@ describe('normalizePistonResponse', () => {
         expect(r.exitCode).toBe(1);
         expect(r.stderr).toContain('SIGKILL');
     });
+    it('names a time limit instead of a bare signal', () => {
+        const r = normalizePistonResponse({
+            run: { stdout: '', stderr: '', code: null, signal: 'SIGKILL', status: 'TO', output: '' },
+        });
+        expect(r.stderr).toContain('Time limit exceeded');
+    });
+    it('explains an output limit and hides the sandbox internals', () => {
+        const r = normalizePistonResponse({
+            run: { stdout: 'part', stderr: 'Sandbox keeper received fatal signal 6\n', code: null, signal: 'SIGKILL', status: 'OL', output: '' },
+        });
+        expect(r.stdout).toBe('part');
+        expect(r.stderr).toBe('Output limit exceeded. The program printed too much and was stopped.');
+    });
     it('passes runtime stderr through with the process exit code', () => {
         const r = normalizePistonResponse({
             run: { stdout: 'partial', stderr: 'Traceback...', code: 1, signal: null, output: 'partial' },
@@ -55,6 +68,16 @@ describe('PistonExecutor', () => {
         expect((await new PistonExecutor({ apiUrl: 'https://piston.test' }).health()).ok).toBe(false);
     });
     afterEach(() => vi.unstubAllGlobals());
+
+    it('leaves time limits to the engine, which rejects requests above its own', async () => {
+        const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ run: { stdout: '', stderr: '', code: 0, output: '' } }) });
+        vi.stubGlobal('fetch', fetchMock);
+        const ex = new PistonExecutor({ apiUrl: 'https://piston.test' });
+        await ex.execute({ language: 'java', code: '' });
+        const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+        expect(body).not.toHaveProperty('run_timeout');
+        expect(body).not.toHaveProperty('compile_timeout');
+    });
 
     it('posts language, version and file content, returning the normalized result', async () => {
         const fetchMock = vi.fn().mockResolvedValue({
