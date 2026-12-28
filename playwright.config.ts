@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
     expect: { timeout: 15000 },
+    testIgnore: 'execution.spec.ts', // needs Piston: playwright.execution.config.ts
     testDir: './e2e', timeout: 60000, workers: 1, fullyParallel: false,
     use: { baseURL: 'http://127.0.0.1:4173', browserName: 'chromium',
         launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },

@@ -1,0 +1,11 @@
+{"level":"w0-c10","at":"2026-12-28T07:30:36.863Z","cpu":"758.24%","memory":"306.2MiB / 1.915GiB","pids":"72","queued":0}
+{"level":"w0-c10","at":"2026-12-28T07:30:39.682Z","cpu":"700.72%","memory":"309.2MiB / 1.915GiB","pids":"79","queued":0}
+{"level":"w0-c10","at":"2026-12-28T07:30:42.736Z","cpu":"691.38%","memory":"304.1MiB / 1.915GiB","pids":"90","queued":0}
+{"level":"w0-c10","at":"2026-12-28T07:30:46.169Z","cpu":"784.45%","memory":"311.6MiB / 1.915GiB","pids":"69","queued":0}
+{"level":"w0-c10","at":"2026-12-28T07:30:49.295Z","cpu":"693.88%","memory":"326.7MiB / 1.915GiB","pids":"105","queued":0}
+{"level":"w0-c50","at":"2026-12-28T07:30:53.356Z","cpu":"890.28%","memory":"352.5MiB / 1.915GiB","pids":"135","queued":0}
+{"level":"w0-c50","at":"2026-12-28T07:30:57.063Z","cpu":"871.54%","memory":"322.9MiB / 1.915GiB","pids":"104","queued":0}
+{"level":"w0-c50","at":"2026-12-28T07:31:01.253Z","cpu":"627.33%","memory":"303.7MiB / 1.915GiB","pids":"103","queued":0}
+{"level":"w0-c50","at":"2026-12-28T07:31:06.139Z","cpu":"1014.18%","memory":"421.2MiB / 1.915GiB","pids":"145","queued":0}
+{"level":"w0-c50","at":"2026-12-28T07:31:08.920Z","cpu":"0.03%","memory":"231.5MiB / 1.915GiB","pids":"13","queued":0}
+{"level":"w0-burst150","at":"2026-12-28T07:31:12.940Z","cpu":"158.15%","memory":"232MiB / 1.915GiB","pids":"13","queued":0}

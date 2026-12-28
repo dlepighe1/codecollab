@@ -29,6 +29,8 @@
     "smoke:profile": "node scripts/profile-smoke.mjs",
     "test:e2e": "playwright test",
     "test:load:collaboration": "node scripts/load/collaboration.mjs",
+    "test:load:execution": "node scripts/load/execution.mjs",
+    "test:e2e:execution": "playwright test --config=playwright.execution.config.ts",
     "test:e2e:whiteboard": "playwright test --config=playwright.load.config.ts e2e/whiteboard.spec.ts",
     "preflight": "node scripts/preflight.mjs",
     "build:server": "node scripts/build-server.mjs",

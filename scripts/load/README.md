@@ -94,6 +94,36 @@ benchmark browser frame rate. Existing editor workflows remain available via
 After testing, stop the backend with Ctrl+C and run
 `docker stop codecollab-load-redis`. The container automatically removes itself.
 
+## Code execution
+
+Needs Piston running (`npm run piston:up`). The script starts its own server on port
+3101 and its own workers. It resets the per-user run limits in the test Redis, so
+only point it at a disposable one. It takes about 5 minutes; run the modes one at a time.
+
+```powershell
+docker run -d --rm --name codecollab-exec-load-redis -p 127.0.0.1:16379:6379 redis:7.4-alpine
+npm run build:server
+$env:MODE='redis'; npm run test:load:execution
+$env:MODE='inprocess'; npm run test:load:execution
+docker stop codecollab-exec-load-redis
+```
+
+Output goes to `test-results/load/execution/`. `LOAD_WORKERS`, `LOAD_LEVELS`, `LOAD_SECONDS`
+and `LOAD_OUT` change the workload. Results: `docs/EXECUTION-PERFORMANCE-2026-12-28.md`.
+
+## Real Run button
+
+A browser clicks Run and checks real Piston output, with the Redis queue and worker in
+between. Needs Piston running (`npm run piston:up`) and the disposable Redis above.
+
+```powershell
+$env:E2E_REDIS_URL='redis://127.0.0.1:16379'
+npm run test:e2e:execution
+```
+
+It starts its own server (3105), worker and frontend (4175). It is not part of
+`npm run test:e2e` or CI, which have no Piston.
+
 ## External staging prerequisites
 
 See `docs/STAGING-TEST-SETUP.md`. Real Clerk session tokens, HTTPS/WSS, an external
