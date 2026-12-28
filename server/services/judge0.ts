@@ -31,7 +31,9 @@ export function normalizeJudge0Response(res: Judge0Response): ExecResult {
     if (compile) stderr = stderr ? `${compile}\n${stderr}` : compile;
     const accepted = res.status?.id === 3;
     if (!accepted && !stderr) stderr = res.status?.description || 'Execution failed';
-    return { stdout, stderr, exitCode: accepted ? 0 : 1 };
+    // Judge0 status id 6 = "Compilation Error" — the program never ran.
+    const phase = res.status?.id === 6 ? 'compile' : undefined;
+    return { stdout, stderr, exitCode: accepted ? 0 : 1, phase };
 }
 
 export interface Judge0Config {
@@ -43,7 +45,27 @@ export interface Judge0Config {
 export class Judge0Executor implements CodeExecutor {
     constructor(private config: Judge0Config) {}
 
-    async execute({ language, code }: ExecRequest): Promise<ExecResult> {
+    // Listing installed languages verifies the mappings without running a program.
+    async health(): Promise<{ ok: boolean; detail?: string }> {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5_000);
+        try {
+            const headers: Record<string, string> = {};
+            if (this.config.apiKey) headers[this.config.authHeader || 'X-Auth-Token'] = this.config.apiKey;
+            const response = await fetch(`${this.config.apiUrl}/languages`, { headers, signal: controller.signal });
+            if (!response.ok) return { ok: false, detail: `HTTP ${response.status}` };
+            const languages = await response.json() as { id: number }[];
+            const installed = new Set(Array.isArray(languages) ? languages.map(language => language.id) : []);
+            const missing = [...new Set(Object.values(LANGUAGE_IDS))].filter(id => !installed.has(id));
+            return missing.length ? { ok: false, detail: 'Execution provider does not expose every supported language.' } : { ok: true };
+        } catch (err) {
+            return { ok: false, detail: (err as Error).message };
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+
+    async execute({ language, code, stdin }: ExecRequest): Promise<ExecResult> {
         const languageId = languageIdFor(language);
         if (languageId === null) {
             return { stdout: '', stderr: `Unsupported language: ${language}`, exitCode: 1 };
@@ -61,6 +83,11 @@ export class Judge0Executor implements CodeExecutor {
                 body: JSON.stringify({
                     source_code: Buffer.from(code, 'utf8').toString('base64'),
                     language_id: languageId,
+                    stdin: Buffer.from(stdin ?? "", "utf8").toString("base64"),
+                    cpu_time_limit: 3,
+                    wall_time_limit: 5,
+                    memory_limit: 256000,
+                    enable_network: false,
                 }),
                 signal: controller.signal,
             });

@@ -10,6 +10,11 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+dist-server
+dist-showcase
+.env.*
+!.env.example
+!.env.showcase.example
 *.local
 .env
 docker/judge0/judge0.conf
@@ -28,3 +33,11 @@ docker/judge0/judge0.conf
 .claude
 .vscode
 .agents
+# Local Piston TLS opt-out (machine-specific)
+docker/piston/.env
+
+/test-results/
+/playwright-report/
+
+# Design-tool output. chrome-capture/ is a real browser profile: cookies and saved logins.
+.impeccable/

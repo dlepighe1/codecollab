@@ -1,0 +1,26 @@
+# Self-hosted Redis (TCP) for CodeCollab room/presence/quota state.
+# Replaces Upstash (REST, request-capped). Run from this directory:
+#   docker compose up -d
+#   → set REDIS_URL=redis://localhost:6379 in .env
+#
+# Production: set a password via docker/redis/.env (REDIS_PASSWORD=…) and use
+#   REDIS_URL=redis://default:<password>@<host>:6379
+services:
+  redis:
+    image: redis:7.4-alpine
+    container_name: codecollab-redis
+    restart: always
+    command: >
+      redis-server
+      --appendonly yes
+      ${REDIS_PASSWORD:+--requirepass "$REDIS_PASSWORD"}
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    logging:
+      driver: json-file
+      options: { max-size: "50m" }
+
+volumes:
+  redis-data:

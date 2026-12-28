@@ -26,7 +26,8 @@
     },
     "baseUrl": ".",
     "allowImportingTsExtensions": true,
-    "noEmit": true
+    "noEmit": true,
+    "strict": true
   },
-  "include": ["src", "server"]
+  "include": ["src", "server", "admin/src"]
 }

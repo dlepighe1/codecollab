@@ -1,167 +1,88 @@
-import React, { useState, useEffect } from 'react';
-import { SettingsModal } from '../../features/settings/SettingsPage';
+import type { ReactNode } from 'react';
+import { Code2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { DevPlanSwitcher } from '../../features/auth/DevPlanSwitcher';
 import { useAuth } from '../../features/auth/hooks/useAuth';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import {
-  Code2, Menu, X, Bell, Settings, LogOut,
-  CreditCard, User as UserIcon, Moon, Sun,
-  Github, Mail, Lock, Palette, Check, Cloud, Edit2, Camera, ChevronDown, ChevronUp
-} from 'lucide-react';
-import { DashboardTheme } from '../../types';
+import { isClerkConfigured, isDevMode } from '../../lib/clerk';
+import { normalizeAppTheme } from '../../lib/appTheme';
 
-export const MarketingLayout = ({ children, onOpenAuth }: { children?: React.ReactNode; onOpenAuth: () => void }) => {
-  return (
-    <div className="min-h-screen flex flex-col bg-[#0f172a] text-white font-sans relative selection:bg-blue-500/30 overflow-x-hidden scroll-smooth">
-      <div className="fixed top-[-10%] left-[-10%] w-[50%] h-[50%] bg-blue-600/20 rounded-full blur-[120px] pointer-events-none animate-blob" />
-      <div className="fixed bottom-[-10%] right-[-10%] w-[50%] h-[50%] bg-purple-600/20 rounded-full blur-[120px] pointer-events-none animate-blob animation-delay-2000" />
-      {/* Geometric grid overlay */}
-      <div className="fixed inset-0 opacity-[0.02] pointer-events-none z-0" style={{
-        backgroundImage: `linear-gradient(rgba(255,255,255,0.15) 1px, transparent 1px),
-          linear-gradient(90deg, rgba(255,255,255,0.15) 1px, transparent 1px)`,
-        backgroundSize: '80px 80px'
-      }} />
-      <nav className="sticky top-0 w-full h-20 flex items-center justify-between px-6 md:px-12 z-50 bg-[#0f172a]/20 backdrop-blur-md border-b border-white/5 transition-all">
-        <div className="flex items-center gap-2 cursor-pointer">
-          <div className="bg-gradient-to-tr from-blue-600 to-indigo-600 p-2 rounded-lg shadow-lg shadow-blue-500/20">
-            <Code2 className="w-6 h-6 text-white" />
-          </div>
-          <span className="font-bold text-xl tracking-tight text-white">CodeCollab</span>
-        </div>
-        <div className="flex items-center gap-8">
-          <div className="hidden md:flex items-center gap-6">
-            <a href="#features" className="text-slate-300 hover:text-white font-medium transition-colors text-sm">Features</a>
-            <a href="#pricing" className="text-slate-300 hover:text-white font-medium transition-colors text-sm">Pricing</a>
-          </div>
-          <div className="w-px h-5 bg-white/10 hidden md:block"></div>
-          <div className="flex items-center gap-4">
-            <button onClick={onOpenAuth} className="text-slate-300 hover:text-white font-medium transition-colors text-sm">Log In</button>
-            <button
-              onClick={onOpenAuth}
-              className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:brightness-110 px-5 py-2.5 rounded-full font-bold transition shadow-[0_0_20px_rgba(59,130,246,0.3)] hover:shadow-[0_0_30px_rgba(59,130,246,0.5)] text-sm"
-            >
-              Get Started
-            </button>
-          </div>
-        </div>
-      </nav>
-      <main className="flex-grow flex flex-col relative z-10 w-full">
-        {children}
-      </main>
-      <footer className="h-16 flex items-center justify-center text-slate-500 text-sm z-40 bg-transparent relative">
-        <p>© 2024 CodeCollab Inc. Built for developers.</p>
-      </footer>
-    </div>
-  );
-};
+type AuthView = 'sign-in' | 'sign-up';
 
-const ThemeBackground = ({ theme }: { theme: DashboardTheme }) => {
-  switch (theme) {
-    case 'Galaxy':
-      return (
-        <div className="absolute inset-0 bg-[#050505]">
-          <div className="absolute inset-0" style={{
-            backgroundImage: 'radial-gradient(white, rgba(255,255,255,.2) 2px, transparent 3px), radial-gradient(white, rgba(255,255,255,.15) 1px, transparent 2px), radial-gradient(white, rgba(255,255,255,.1) 2px, transparent 3px)',
-            backgroundSize: '550px 550px, 350px 350px, 250px 250px',
-            backgroundPosition: '0 0, 40px 60px, 130px 270px'
-          }}></div>
-          <div className="absolute top-[-20%] left-[-20%] w-[70%] h-[70%] bg-purple-900/20 rounded-full blur-[150px] animate-pulse" />
-          <div className="absolute bottom-[-20%] right-[-20%] w-[70%] h-[70%] bg-blue-900/10 rounded-full blur-[150px]" />
+export const MarketingLayout = ({ children, onOpenAuth }: { children?: ReactNode; onOpenAuth: (view: AuthView) => void }) => (
+  <div className="marketing-page h-full min-h-[100dvh] overflow-x-hidden overflow-y-auto bg-[#f8fbff] text-[#101b34] selection:bg-[#1763ee]/20">
+    <a href="#main-content" className="skip-link">Skip to content</a>
+    <nav aria-label="Primary" className="sticky top-0 z-50 h-[72px] border-b border-[#dbe6f4] bg-[#fbfdff]/94 px-4 backdrop-blur-md sm:px-6 lg:px-10">
+      <div className="mx-auto flex h-full max-w-[1480px] items-center justify-between">
+        <a href="#top" className="flex min-h-11 items-center gap-2.5 rounded-xl text-[#14213b]">
+          <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[#1763ee] text-white shadow-[0_8px_20px_rgba(23,99,238,0.22)]">
+            <Code2 className="h-4 w-4" strokeWidth={2.4} />
+          </span>
+          <span className="text-lg font-extrabold tracking-[-0.03em]">CodeCollab</span>
+        </a>
+        <div className="flex items-center gap-1 sm:gap-3">
+          <a href="#workflow" className="hidden min-h-11 items-center rounded-xl px-3 text-sm font-semibold text-[#526782] hover:bg-[#eaf2ff] hover:text-[#155de0] sm:flex">How it works</a>
+          <a href="#workspace" className="hidden min-h-11 items-center rounded-xl px-3 text-sm font-semibold text-[#526782] hover:bg-[#eaf2ff] hover:text-[#155de0] md:flex">Workspace</a>
+          <button type="button" aria-label="Open sign in" onClick={() => onOpenAuth('sign-in')} className="hidden min-h-11 rounded-xl px-4 text-sm font-semibold text-[#263b5a] hover:bg-[#eaf2ff] sm:inline-flex sm:items-center">
+            Sign in
+          </button>
+          <button type="button" aria-label="Open sign up" onClick={() => onOpenAuth('sign-up')} className="inline-flex min-h-11 items-center rounded-xl bg-[#1763ee] px-4 text-sm font-bold text-white shadow-[0_9px_24px_rgba(23,99,238,0.22)] transition-[background-color,transform,box-shadow] hover:bg-[#0f55d5] hover:shadow-[0_12px_30px_rgba(23,99,238,0.28)] active:translate-y-px sm:px-5">
+            Get Started
+          </button>
         </div>
-      );
-    case 'Vector':
-      return (
-        <div className="absolute inset-0 bg-[#121212]">
-          <div className="absolute inset-0 opacity-20" style={{
-            backgroundImage: `linear-gradient(rgba(200, 200, 200, 0.3) 1px, transparent 1px),
-                        linear-gradient(90deg, rgba(200, 200, 200, 0.3) 1px, transparent 1px)`,
-            backgroundSize: '40px 40px'
-          }}></div>
-          <div className="absolute inset-0 bg-[radial-gradient(transparent_30%,#121212_100%)]"></div>
-          <div className="absolute top-0 right-0 w-1/3 h-1/3 bg-white/5 blur-[120px]" />
-        </div>
-      );
-    case 'BlueSky':
-      return (
-        <div className="absolute inset-0 bg-gradient-to-b from-sky-400 via-blue-300 to-blue-100">
-          <div className="absolute top-[10%] left-[10%] w-64 h-64 bg-white/20 rounded-full blur-[60px] animate-blob" />
-          <div className="absolute top-[40%] right-[20%] w-96 h-96 bg-white/30 rounded-full blur-[80px] animate-blob animation-delay-2000" />
-          <div className="absolute bottom-[-10%] left-[30%] w-[80%] h-64 bg-white/40 rounded-full blur-[100px]" />
-        </div>
-      );
-    case 'Nebula':
-      return (
-        <div className="absolute inset-0 bg-[#1e0b24]">
-          <div className="absolute top-0 left-0 w-full h-full opacity-60" style={{
-            background: 'radial-gradient(circle at 50% 50%, #701a75 0%, transparent 60%)'
-          }}></div>
-          <div className="absolute top-[-10%] right-[-10%] w-[60%] h-[60%] bg-pink-600/20 rounded-full blur-[100px] animate-blob" />
-          <div className="absolute bottom-[10%] left-[-10%] w-[60%] h-[60%] bg-purple-600/20 rounded-full blur-[100px] animate-blob animation-delay-2000" />
-        </div>
-      );
-    case 'Ocean':
-      return (
-        <div className="absolute inset-0 bg-gradient-to-br from-slate-900 via-[#0f172a] to-[#083344]">
-          <div className="absolute top-0 left-1/4 w-96 h-96 bg-cyan-900/20 rounded-full blur-[100px]" />
-          <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-teal-900/10 rounded-full blur-[100px]" />
-        </div>
-      );
-    case 'Default':
-    default:
-      return (
-        <div className="absolute inset-0 bg-[#0f172a]">
-          <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] bg-blue-600/20 rounded-full blur-[120px] pointer-events-none" />
-          <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] bg-purple-600/20 rounded-full blur-[120px] pointer-events-none" />
-        </div>
-      );
-  }
-};
+      </div>
+    </nav>
+    <main id="main-content" className="w-full">{children}</main>
+    <footer className="border-t border-[#dbe6f4] bg-[#fbfdff] px-4 py-9 text-sm text-[#526782] sm:px-6 lg:px-10">
+      <div className="mx-auto flex max-w-[1480px] flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <p className="font-extrabold tracking-[-0.02em] text-[#14213b]">CodeCollab</p>
+        <p>A focused browser workspace for solving code together.</p>
+      </div>
+    </footer>
+  </div>
+);
 
-export const AppLayout = ({ children }: { children?: React.ReactNode }) => {
+export const AppLayout = ({ children }: { children?: ReactNode }) => {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [showSettings, setShowSettings] = useState(false);
+  const appTheme = normalizeAppTheme(user?.dashboardTheme);
+  const initials = user?.name
+    ?.split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join('')
+    .toUpperCase() || 'U';
 
   return (
-    <div className="h-full flex flex-col font-sans relative selection:bg-blue-500/30 transition-colors duration-700 overflow-hidden text-slate-200">
-      <div className="fixed inset-0 z-0 pointer-events-none transition-colors duration-700 ease-out">
-        <ThemeBackground theme={user?.dashboardTheme || 'Default'} />
-      </div>
-      <nav className="h-14 border-b border-white/[0.07] glass-nav flex items-center justify-between px-5 shrink-0 z-50">
-        <div
-          className="flex items-center gap-2.5 cursor-pointer group"
+    <div className="app-shell relative flex min-h-[100dvh] flex-col overflow-hidden" data-app-theme={appTheme.toLowerCase()}>
+      <a href="#app-content" className="skip-link">Skip to content</a>
+      <nav aria-label="Application" className="app-topbar z-50 flex h-16 shrink-0 items-center justify-between px-4 sm:px-6 lg:px-10">
+        <button
+          type="button"
           onClick={() => navigate('/dashboard')}
+          className="app-brand flex min-h-11 items-center gap-2.5 rounded-xl px-1 font-semibold text-[var(--app-text)]"
+          aria-label="Go to dashboard"
         >
-          <div className="bg-gradient-to-tr from-blue-600 to-indigo-500 p-1.5 rounded-lg shadow-md shadow-blue-500/20 transition-[box-shadow,transform] duration-200 group-hover:shadow-blue-500/35 group-active:scale-95">
-            <Code2 className="w-4.5 h-4.5 text-white" />
-          </div>
-          <span className="font-semibold text-base tracking-tight text-white/90 transition-colors duration-150 group-hover:text-white">
-            CodeCollab
+          <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[#1763ee] text-white shadow-[0_8px_20px_rgba(23,99,238,0.22)]">
+            <Code2 className="h-4 w-4" strokeWidth={2.4} aria-hidden="true" />
           </span>
-        </div>
-        <div className="flex items-center gap-3 pl-4 border-l border-white/[0.07]">
-          <div className="text-right hidden sm:block">
-            <div className="text-sm font-medium text-white/90 leading-none mb-1">{user?.name}</div>
-            <div className="text-[10px] text-blue-400/80 uppercase tracking-widest font-semibold">{user?.tier} Plan</div>
-          </div>
-          {/* Avatar button — press feedback, specific transition */}
+          <span className="font-extrabold tracking-[-0.03em]">CodeCollab</span>
+        </button>
+        <div className="flex items-center gap-2">
+          {isDevMode && !isClerkConfigured && <DevPlanSwitcher />}
           <button
-            onClick={() => setShowSettings(true)}
-            className="w-8 h-8 rounded-full p-[1.5px] bg-gradient-to-tr from-blue-500 to-purple-500 overflow-hidden shadow-md
-                       transition-[transform,box-shadow] duration-150
-                       hover:shadow-blue-500/30 hover:shadow-lg
-                       active:scale-[0.93]"
-            title="Settings"
+            type="button"
+            onClick={() => navigate('/account')}
+            className="app-avatar-button flex min-h-11 min-w-11 items-center justify-center rounded-full"
+            aria-label="Open account"
           >
-            <div className="w-full h-full rounded-full bg-slate-900 p-[1.5px]">
-              <img src={user?.avatar} alt="User" className="w-full h-full object-cover rounded-full" />
-            </div>
+            {user?.avatar
+              ? <img src={user.avatar} alt="" className="h-9 w-9 rounded-full object-cover" />
+              : <span aria-hidden="true" className="grid h-9 w-9 place-items-center rounded-full bg-[#e1e9f5] text-xs font-extrabold text-[#29405e] dark:bg-[#20324d] dark:text-[#dce8fb]">{initials}</span>}
           </button>
         </div>
       </nav>
-      <main className="flex-1 flex flex-col relative z-10 min-h-0 overflow-y-auto">
-        {children}
-      </main>
-      <SettingsModal isOpen={showSettings} onClose={() => setShowSettings(false)} />
+      <main id="app-content" className="relative z-10 flex min-h-0 flex-1 flex-col">{children}</main>
     </div>
   );
 };

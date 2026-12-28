@@ -1,49 +1,42 @@
-import { describe, it, expect } from 'vitest';
-import { InMemoryStore } from '../services/redis';
-import type { Store } from '../services/redis';
+import { describe, it, expect, vi } from 'vitest';
+import { InMemoryStore, RedisStore } from '../services/redis';
+import { runStoreContract } from './storeContract';
 
 describe('InMemoryStore', () => {
-    const make = (): Store => new InMemoryStore();
-
-    it('hSet/hGet/hGetAll round-trips strings', async () => {
-        const s = make();
-        await s.hSet('k', 'f', 'v');
-        expect(await s.hGet('k', 'f')).toBe('v');
-        await s.hSet('k', { a: '1', b: '2' });
-        expect(await s.hGetAll('k')).toEqual({ f: 'v', a: '1', b: '2' });
+    runStoreContract(() => new InMemoryStore());
+    it('expires hashes and sets and starts fresh when their names are reused', async () => {
+        vi.useFakeTimers();
+        try {
+            const store = new InMemoryStore();
+            await store.hSet('hash', 'old', '1');
+            await store.sAdd('set', 'old');
+            await store.expire('hash', 1); await store.expire('set', 1);
+            vi.advanceTimersByTime(1001);
+            await store.hSet('hash', 'new', '2'); await store.sAdd('set', 'new');
+            expect(await store.hGetAll('hash')).toEqual({ new: '2' });
+            expect(await store.sMembers('set')).toEqual(['new']);
+        } finally { vi.useRealTimers(); }
     });
+});
 
-    it('exists/del/hLen/hDel behave like Redis', async () => {
-        const s = make();
-        expect(await s.exists('k')).toBe(0);
-        await s.hSet('k', 'f', 'v');
-        expect(await s.exists('k')).toBe(1);
-        expect(await s.hLen('k')).toBe(1);
-        expect(await s.hDel('k', 'f')).toBe(1);
-        expect(await s.hDel('k', 'f')).toBe(0);
-        await s.hSet('k', 'f', 'v');
-        expect(await s.del('k')).toBeGreaterThan(0);
-        expect(await s.exists('k')).toBe(0);
-    });
-
-    it('incr counts up from zero', async () => {
-        const s = make();
-        expect(await s.incr('counter')).toBe(1);
-        expect(await s.incr('counter')).toBe(2);
-    });
-
-    it('expire is accepted (no-op semantics acceptable in memory)', async () => {
-        const s = make();
-        await s.incr('counter');
-        await expect(s.expire('counter', 60)).resolves.toBeDefined();
-    });
-
-    it('set operations work', async () => {
-        const s = make();
-        expect(await s.sAdd('set', 'm1')).toBe(1);
-        expect(await s.sAdd('set', 'm1')).toBe(0);
-        await s.sAdd('set', 'm2');
-        expect((await s.sMembers('set')).sort()).toEqual(['m1', 'm2']);
-        expect(await s.sRem('set', 'm1')).toBe(1);
+describe('RedisStore failed-connect cleanup', () => {
+    it('disconnect() after a failed connect stops background reconnection', async () => {
+        // Dead port: connect() must reject, and disconnect() must put the client
+        // in 'end' state — otherwise ioredis retries forever, spamming
+        // "[ioredis] Unhandled error event: ECONNREFUSED" after the store has
+        // already fallen back to in-memory (the bug this test pins).
+        const store = new RedisStore('redis://127.0.0.1:6399');
+        // Count error events on the underlying client: without disconnect(), the
+        // default retryStrategy fires every 50ms–2s, so a 1.5s window would show
+        // several. (Don't assert on client.status — ioredis leaves it at
+        // 'reconnecting' cosmetically even after the retry loop is stopped.)
+        const client = (store as unknown as { redis: import('ioredis').Redis }).redis;
+        let errors = 0;
+        client.on('error', () => { errors++; });
+        await expect(store.connect()).rejects.toThrow();
+        store.disconnect();
+        const after = errors;
+        await new Promise((r) => setTimeout(r, 1500));
+        expect(errors).toBe(after); // no further connection attempts
     });
 });

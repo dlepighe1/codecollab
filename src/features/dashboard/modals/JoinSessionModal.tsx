@@ -1,73 +1,77 @@
-import React, { useState } from 'react';
-import { X, ArrowLeft, Loader2, AlertCircle } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { AlertCircle, ArrowLeft, Loader2, X } from 'lucide-react';
+import { Modal } from '../../../components/ui/Modal';
 
-export const JoinSessionModal = ({ onClose, onJoin, onBack, styles }: any) => {
+interface JoinSessionModalProps {
+    onClose: () => void;
+    onJoin: (code: string) => Promise<void>;
+    onBack?: () => void;
+    styles: Record<string, string>;
+}
+
+export const JoinSessionModal = ({ onClose, onJoin, onBack, styles }: JoinSessionModalProps) => {
     const [code, setCode] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const handleJoin = async () => {
-        if(!code) return;
+    const handleJoin = async (event: FormEvent) => {
+        event.preventDefault();
+        if (!code.trim()) return;
         setError(null);
         setIsLoading(true);
         try {
-            await onJoin(code);
-        } catch (e) {
-            setError('Failed to join room. Please check the ID.');
+            await onJoin(code.trim());
+        } catch {
+            setError('That room was not found. Check the code and try again.');
             setIsLoading(false);
         }
     };
 
     return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center px-4">
-            <div className="absolute inset-0 bg-black/60 backdrop-blur-md" onClick={!isLoading ? onClose : undefined} />
-            <div className={`relative border rounded-2xl p-6 w-full max-w-sm animate-fade-in ${styles.modalBg} ${styles.cardBorder}`}>
-                <div className="flex justify-between items-center mb-6">
-                    <div className="flex items-center gap-3">
+        <Modal isOpen onClose={() => { if (!isLoading) onClose(); }} maxWidth="max-w-sm" ariaLabelledBy="join-room-title">
+            <div className={`w-full rounded-2xl border p-6 shadow-[var(--app-card-shadow)] ${styles.modalBg} ${styles.cardBorder}`}>
+                <div className="mb-6 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
                         {onBack && !isLoading && (
-                            <button onClick={onBack} className={`p-1 hover:bg-white/10 rounded-full transition ${styles.subtext} hover:text-white`}>
-                                <ArrowLeft className="w-5 h-5" />
+                            <button type="button" onClick={onBack} aria-label="Back" className={`flex min-h-11 min-w-11 items-center justify-center hover:bg-white/10 ${styles.subtext}`}>
+                                <ArrowLeft className="h-4 w-4" />
                             </button>
                         )}
-                        <h3 className={`text-xl font-bold ${styles.heading}`}>Join Session</h3>
+                        <h2 id="join-room-title" className={`text-xl font-extrabold tracking-[-0.02em] ${styles.heading}`}>Join a room</h2>
                     </div>
-                    {!isLoading && <button onClick={onClose} className={`p-1 hover:bg-white/10 rounded-full transition ${styles.subtext}`}><X className="w-5 h-5" /></button>}
+                    {!isLoading && (
+                        <button type="button" onClick={onClose} aria-label="Close" className={`flex min-h-11 min-w-11 items-center justify-center hover:bg-white/10 ${styles.subtext}`}>
+                            <X className="h-4 w-4" />
+                        </button>
+                    )}
                 </div>
-                <div className="space-y-4">
+                <form onSubmit={handleJoin} className="space-y-4">
                     <div>
-                        <label className={`block text-xs font-bold uppercase tracking-wider mb-2 ${styles.subtext}`}>Room ID / Code</label>
+                        <label htmlFor="room-code" className={`mb-2 block text-sm font-semibold ${styles.heading}`}>Room code</label>
                         <input
+                            id="room-code"
                             type="text"
-                            className={`w-full rounded-xl px-4 py-3 outline-none transition font-mono ${styles.inputBg} ${styles.inputBorder} ${styles.inputText}`}
-                            placeholder="e.g. MyRoom-1234-5678"
+                            autoComplete="off"
+                            className={`code-font min-h-12 w-full rounded-xl border px-3 outline-none ${styles.inputBg} ${styles.inputBorder} ${styles.inputText}`}
+                            placeholder="room-name-1a2b3c4d"
                             value={code}
-                            onChange={e => { setCode(e.target.value); setError(null); }}
+                            onChange={(event) => { setCode(event.target.value); setError(null); }}
                             autoFocus
                             disabled={isLoading}
-                            onKeyDown={e => e.key === 'Enter' && handleJoin()}
+                            aria-describedby={error ? 'room-code-error' : undefined}
+                            aria-invalid={Boolean(error)}
                         />
                     </div>
                     {error && (
-                        <div className="flex items-center gap-2 text-red-400 text-sm bg-red-500/10 p-2 rounded-lg border border-red-500/20">
-                            <AlertCircle className="w-4 h-4" /> {error}
-                        </div>
+                        <p id="room-code-error" role="alert" className="flex items-start gap-2 border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
+                            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {error}
+                        </p>
                     )}
-                    <button
-                        onClick={handleJoin}
-                        disabled={!code || isLoading}
-                        className={`w-full py-3 disabled:opacity-50 rounded-xl font-bold transition flex items-center justify-center gap-2 ${styles.buttonPrimary}`}
-                    >
-                        {isLoading ? (
-                            <>
-                                <Loader2 className="w-5 h-5 animate-spin" />
-                                Joining...
-                            </>
-                        ) : (
-                            'Join Room'
-                        )}
+                    <button type="submit" disabled={!code.trim() || isLoading} className={`flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-4 font-bold disabled:cursor-not-allowed disabled:opacity-50 ${styles.buttonPrimary}`}>
+                        {isLoading ? <><Loader2 className="h-4 w-4 animate-spin" /> Joining room</> : 'Join room'}
                     </button>
-                </div>
+                </form>
             </div>
-        </div>
+        </Modal>
     );
 };

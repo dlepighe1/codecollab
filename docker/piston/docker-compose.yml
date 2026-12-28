@@ -1,0 +1,43 @@
+# Self-hosted Piston — a single-container code execution engine.
+# Run from this directory:
+#   docker compose up -d
+#   ./install-packages.sh        # installs the languages CodeCollab uses
+#
+# API:  http://localhost:2000   →  set PISTON_API_URL=http://localhost:2000/api/v2
+#
+# Unlike Judge0, Piston needs no separate DB/Redis and no cgroup-v1 kernel hack.
+# It does need a privileged container to create its sandboxes.
+services:
+  piston:
+    image: ghcr.io/engineer-man/piston:latest
+    container_name: codecollab-piston
+    restart: always
+    privileged: true
+    ports:
+      - "127.0.0.1:2000:2000"
+    environment:
+      # Default 1 = verify TLS (production-safe). On machines behind a TLS-
+      # intercepting AV/proxy (e.g. Avast), set this to 0 in docker/piston/.env
+      # so Piston can download language packages. Never set 0 in production.
+      NODE_TLS_REJECT_UNAUTHORIZED: "${PISTON_NODE_TLS_REJECT_UNAUTHORIZED:-1}"
+      # Defaults to 1024 bytes: a program printing more is killed and loses all output.
+      PISTON_OUTPUT_MAX_SIZE: "65536"
+      # Real time a program may take. CPU time (default 3s) is what stops infinite loops;
+      # this only leaves room for slow starts on a busy host.
+      PISTON_RUN_TIMEOUT: "10000"
+      # Java and Go compile inside the "run" stage and TypeScript compiles with tsc, on
+      # many threads: Java alone uses 3s of CPU in about 1.5s.
+      PISTON_LIMIT_OVERRIDES: >-
+        {"java":{"run_cpu_time":20000},
+        "go":{"run_cpu_time":20000},
+        "typescript":{"compile_timeout":15000,"compile_cpu_time":30000}}
+    volumes:
+      - piston-packages:/piston/packages
+    tmpfs:
+      - /piston/jobs:exec,uid=1000,gid=1000,mode=711
+    logging:
+      driver: json-file
+      options: { max-size: "100m" }
+
+volumes:
+  piston-packages:

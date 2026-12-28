@@ -43,6 +43,22 @@ export const deleteNodeFromTree = (nodes: TreeNode[], nodeId: string): TreeNode 
     return null;
 };
 
+export const countNodes = (nodes: TreeNode[]): number =>
+    nodes.reduce((total, node) => total + 1 + countNodes(node.children ?? []), 0);
+
+// Checks the destination before touching anything: removing first and then failing to
+// insert (folder just deleted, or a folder dropped into itself) would lose the node.
+export const moveNodeInTree = (nodes: TreeNode[], nodeId: string, targetFolderId: string | null): boolean => {
+    const node = findNode(nodes, nodeId);
+    if (!node) return false;
+    if (targetFolderId) {
+        const target = findNode(nodes, targetFolderId);
+        if (target?.type !== 'folder' || findNode([node], targetFolderId)) return false;
+    }
+    deleteNodeFromTree(nodes, nodeId);
+    return addNodeToTree(nodes, targetFolderId, node);
+};
+
 export const updateNodeInTree = (nodes: TreeNode[], nodeId: string, updates: Partial<TreeNode>): boolean => {
     for (const node of nodes) {
         if (node.id === nodeId) {

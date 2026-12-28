@@ -1,7 +1,7 @@
 
 export type UserTier = 'Free' | 'Pro' | 'Team';
 
-export type DashboardTheme = 'Default' | 'Ocean' | 'Galaxy' | 'BlueSky' | 'Vector' | 'Nebula';
+export type DashboardTheme = 'Light' | 'Dark';
 export type EditorTheme = 'vs-dark' | 'light' | 'hc-black' | 'night-owl' | 'dracula';
 
 export interface Socials {
@@ -62,6 +62,8 @@ export interface User {
   dashboardTheme?: DashboardTheme;
   status?: 'active' | 'paused' | 'away';
   activeTab?: 'editor' | 'whiteboard';
+  // Server-assigned room palette color (Task 3): host = palette.hostColor, joiners = slot colors.
+  color?: string;
   // New detailed fields
   preferences?: UserPreferences;
   usage?: UsageMetrics;
@@ -69,7 +71,7 @@ export interface User {
   twoFactorEnabled?: boolean;
 }
 
-export type RoomType = 'Playground' | 'Collab' | 'Interview';
+export type RoomType = 'Playground' | 'Collab' | 'Interview' | 'Challenge';
 
 export interface Room {
   id: string;
@@ -101,3 +103,13 @@ export interface RemoteCursor {
 
 
 export type WorkspaceTheme = 'Default' | 'Obsidian Black' | 'Snow White' | 'Cyberpunk' | 'Nebula' | 'Ocean';
+
+// Mirrors server ExecAck (server/rooms/config.ts): `kind` distinguishes a clean run
+// from compile/runtime failures and the various "we didn't even try" denial reasons.
+export interface ExecAck {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  phase?: 'compile' | 'run';
+  kind: 'success' | 'compile-error' | 'runtime-error' | 'not-runnable' | 'forbidden' | 'rate-limited' | 'quota' | 'busy' | 'executor-down';
+}

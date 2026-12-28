@@ -1,0 +1,153 @@
+{
+  "run": "exec-my6yjnxe",
+  "mode": "inprocess",
+  "startedAt": "2026-12-28T07:30:31.012Z",
+  "users": 50,
+  "secondsPerLevel": 15,
+  "environment": {
+    "node": "v22.24.0",
+    "cpu": "AMD Ryzen 7 PRO 5850U with Radeon Graphics",
+    "logicalCpus": 16,
+    "pistonUrl": "http://localhost:2000/api/v2"
+  },
+  "pistonDirect": {},
+  "levels": [
+    {
+      "label": "w0-c10",
+      "workers": 0,
+      "concurrency": 10,
+      "attempts": 332,
+      "correct": 250,
+      "wrongOutput": 0,
+      "kinds": {
+        "busy": 82,
+        "success": 250
+      },
+      "durationSeconds": 15.4,
+      "runsPerSecond": 16.19,
+      "latencyMs": {
+        "count": 250,
+        "p50": 318,
+        "p95": 1459,
+        "p99": 2544,
+        "max": 2972
+      },
+      "byLanguage": {
+        "python": {
+          "count": 118,
+          "p50": 312,
+          "p95": 819,
+          "p99": 939,
+          "max": 1275
+        },
+        "javascript": {
+          "count": 118,
+          "p50": 317,
+          "p95": 938,
+          "p99": 1092,
+          "max": 1251
+        },
+        "java": {
+          "count": 14,
+          "p50": 1840,
+          "p95": 2972,
+          "p99": 2972,
+          "max": 2972
+        }
+      },
+      "maxQueued": 0
+    },
+    {
+      "label": "w0-c50",
+      "workers": 0,
+      "concurrency": 50,
+      "attempts": 1304,
+      "correct": 130,
+      "wrongOutput": 0,
+      "kinds": {
+        "busy": 1174,
+        "success": 130
+      },
+      "durationSeconds": 16.6,
+      "runsPerSecond": 7.85,
+      "latencyMs": {
+        "count": 130,
+        "p50": 501,
+        "p95": 3343,
+        "p99": 3998,
+        "max": 4350
+      },
+      "byLanguage": {
+        "python": {
+          "count": 51,
+          "p50": 492,
+          "p95": 1721,
+          "p99": 2250,
+          "max": 2250
+        },
+        "javascript": {
+          "count": 58,
+          "p50": 459,
+          "p95": 1703,
+          "p99": 2267,
+          "max": 2267
+        },
+        "java": {
+          "count": 21,
+          "p50": 3201,
+          "p95": 3998,
+          "p99": 4350,
+          "max": 4350
+        }
+      },
+      "maxQueued": 0
+    },
+    {
+      "label": "w0-burst150",
+      "workers": 0,
+      "concurrency": 150,
+      "attempts": 150,
+      "correct": 8,
+      "wrongOutput": 0,
+      "kinds": {
+        "success": 8,
+        "busy": 142
+      },
+      "durationSeconds": 1.6,
+      "runsPerSecond": 5.11,
+      "latencyMs": {
+        "count": 8,
+        "p50": 375,
+        "p95": 1103,
+        "p99": 1103,
+        "max": 1103
+      },
+      "byLanguage": {
+        "python": {
+          "count": 4,
+          "p50": 366,
+          "p95": 402,
+          "p99": 402,
+          "max": 402
+        },
+        "javascript": {
+          "count": 3,
+          "p50": 391,
+          "p95": 413,
+          "p99": 413,
+          "max": 413
+        },
+        "java": {
+          "count": 1,
+          "p50": 1103,
+          "p95": 1103,
+          "p99": 1103,
+          "max": 1103
+        }
+      },
+      "maxQueued": 0
+    }
+  ],
+  "errors": [],
+  "finishedAt": "2026-12-28T07:31:13.991Z"
+}

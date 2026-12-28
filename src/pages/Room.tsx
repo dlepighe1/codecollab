@@ -14,7 +14,7 @@ export const RoomPage = () => {
 
     // Simple validation of room type
     const isValidType = (t: string | undefined): t is string => {
-        return ['playground', 'collab', 'interview'].includes(t || '');
+        return ['playground', 'collab', 'interview', 'challenge'].includes(t || '');
     };
 
     useEffect(() => {
@@ -33,15 +33,19 @@ export const RoomPage = () => {
         return <div className="h-screen w-full bg-[#0f172a] flex items-center justify-center text-white">Initializing Room...</div>;
     }
 
+    if (type === 'challenge') return <Navigate to={roomId === 'two-sum' ? '/challenges/two-sum' : '/challenges'} replace />;
+
     const roomTypeMap: Record<string, RoomType> = {
         playground: 'Playground',
         collab: 'Collab',
-        interview: 'Interview'
+        interview: 'Interview',
+        challenge: 'Challenge'
     };
 
     // No AppLayout wrapper here, Workspace handles its own layout
     return (
         <Workspace
+            key={roomId}
             mode={roomTypeMap[type!]}
             sessionName={sessionName}
             language={language}

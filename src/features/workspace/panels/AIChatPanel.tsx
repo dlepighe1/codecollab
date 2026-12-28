@@ -1,141 +1,150 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Bot, Crown, ArrowUpRight, PanelRightClose, User } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Bot, PanelRightClose, Send, UserRound } from 'lucide-react';
+import { WORKSPACE_THEME_CONFIG } from '../../../constants';
+import { apiStream } from '../../../lib/api';
+import type { WorkspaceTheme } from '../../../types';
+
+type ThemeConfig = (typeof WORKSPACE_THEME_CONFIG)[WorkspaceTheme];
+type Message = { role: 'user' | 'assistant'; content: string };
 
 interface AIChatPanelProps {
-    themeConfig: any;
+    availability?: string;
+    themeConfig: ThemeConfig;
     isOpen: boolean;
     onClose: () => void;
-    user: any;
-    roomType: string;
     isSeparated: boolean;
+    language: string;
+    code: string;
 }
 
-const AIChatPanel = ({ themeConfig, isOpen, onClose, user, roomType, isSeparated }: AIChatPanelProps) => {
-    const hasAccess = (user.tier === 'Team') || (user.tier === 'Pro' && (roomType === 'Playground' || roomType === 'Interview'));
-
-    const [messages, setMessages] = useState<{ role: 'user' | 'ai', text: string }[]>([
-        { role: 'ai', text: 'Hello! I am your Antigravity AI coding assistant. How can I help you today?' }
-    ]);
+const AIChatPanel = ({ themeConfig, isOpen, onClose, language, code, availability }: AIChatPanelProps) => {
+    const unavailable = availability === 'disabled' || !availability;
+    const [messages, setMessages] = useState<Message[]>([]);
     const [input, setInput] = useState('');
     const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
+    const controllerRef = useRef<AbortController | null>(null);
 
-    const scrollToBottom = () => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    useEffect(scrollToBottom, [messages]);
+    useEffect(() => {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, [messages, error]);
 
-    const handleSend = () => {
-        if (!input.trim()) return;
-        const newMsgs = [...messages, { role: 'user' as const, text: input }];
-        setMessages(newMsgs);
+    useEffect(() => () => controllerRef.current?.abort(), []);
+
+    const handleSend = async () => {
+        const prompt = input.trim();
+        if (!prompt || loading || unavailable) return;
+
+        const nextMessages: Message[] = [...messages, { role: 'user', content: prompt }];
+        setMessages([...nextMessages, { role: 'assistant', content: '' }]);
         setInput('');
+        setError(null);
         setLoading(true);
 
-        setTimeout(() => {
-            setMessages(prev => [...prev, { role: 'ai', text: "That's an interesting question! Based on your code, I suggest refactoring the loop to use a map function for better readability and memory management." }]);
-            setLoading(false);
-        }, 1500);
+        const controller = new AbortController();
+        controllerRef.current = controller;
+        try {
+            await apiStream('/api/ai/chat', {
+                messages: nextMessages,
+                context: { language, code },
+            }, (delta) => {
+                setMessages((current) => {
+                    const updated = [...current];
+                    const last = updated.at(-1);
+                    if (last?.role === 'assistant') updated[updated.length - 1] = { ...last, content: last.content + delta };
+                    return updated;
+                });
+            }, controller.signal);
+        } catch (caught) {
+            if (controller.signal.aborted) return;
+            setMessages((current) => current.at(-1)?.content ? current : current.slice(0, -1));
+            setError(caught instanceof Error ? caught.message : 'The assistant is unavailable right now.');
+        } finally {
+            if (!controller.signal.aborted) setLoading(false);
+            controllerRef.current = null;
+        }
     };
 
     return (
-        <div
-            className={`flex flex-col transition-all duration-300 ease-in-out shrink-0 min-w-0 min-h-0 ${isOpen ? 'w-80 md:w-[400px] opacity-100' : 'w-0 opacity-0 pointer-events-none'} ${isSeparated ? 'rounded-2xl border shadow-2xl z-40' : 'border-l h-full z-40'}`}
-            style={{
-                backgroundColor: themeConfig.ui.panelBg,
-                borderColor: themeConfig.ui.border,
-                overflow: 'hidden'
-            }}
+        <aside
+            aria-label="Code assistant"
+            aria-hidden={!isOpen}
+            className={`focus-context-panel flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden transition-[opacity,transform] duration-200 ${isOpen ? 'is-open opacity-100' : 'pointer-events-none w-0 translate-x-4 opacity-0'}`}
+            style={{ background: themeConfig.ui.panelBg, borderColor: themeConfig.ui.border, color: themeConfig.ui.text }}
         >
-            {/* Chat Header */}
-            <div className={`h-[48px] flex items-center justify-between px-4 border-b shrink-0 min-w-[320px] ${isSeparated ? 'bg-transparent' : ''}`} style={{ borderColor: themeConfig.ui.border, background: isSeparated ? undefined : themeConfig.ui.header }}>
-                <div className="flex items-center gap-3">
-                    <div className="p-1 rounded-md bg-gradient-to-tr from-purple-500 to-indigo-600 shadow-sm border border-white/10">
-                        <Bot className="w-4 h-4 text-white" />
+            <div className="focus-context-header flex min-w-[300px] shrink-0 items-center justify-between border-b px-4" style={{ borderColor: themeConfig.ui.border }}>
+                <div className="flex items-center gap-2.5">
+                    <div className="grid h-7 w-7 place-items-center rounded-lg" style={{ background: `${themeConfig.ui.accent}14`, color: themeConfig.ui.accent }}>
+                        <Bot className="h-4 w-4" aria-hidden="true" />
                     </div>
                     <div>
-                        <div className="text-xs font-bold tracking-wide opacity-90">Antigravity AI</div>
+                        <div className="text-xs font-semibold">Code assistant</div>
+                        <div className="font-mono text-xs uppercase tracking-[0.14em] opacity-45">Current file context</div>
                     </div>
                 </div>
-                <button onClick={onClose} className="p-1.5 hover:bg-white/10 rounded-md transition opacity-50 hover:opacity-100"><PanelRightClose className="w-4 h-4" /></button>
+                <button onClick={onClose} className="focus-icon-button grid h-11 w-11 place-items-center" aria-label="Close code assistant">
+                    <PanelRightClose className="h-4 w-4" />
+                </button>
             </div>
 
-            {!hasAccess ? (
-                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-5 min-w-[320px]">
-                    <div className="w-20 h-20 rounded-full bg-gradient-to-tr from-yellow-400 to-orange-500 flex items-center justify-center shadow-xl animate-float">
-                        <Crown className="w-10 h-10 text-white" />
-                    </div>
-                    <div>
-                        <h3 className="text-xl font-bold mb-2">Upgrade to Access</h3>
-                        <p className="text-sm opacity-60 leading-relaxed max-w-[200px] mx-auto">
-                            Unlock AI Chat with <strong>Pro</strong> or <strong>Team</strong> plans.
-                        </p>
-                    </div>
-                    <button className="px-8 py-3 bg-white text-black text-xs font-bold rounded-xl shadow-lg hover:scale-105 transition hover:shadow-xl">
-                        View Plans
-                    </button>
-                </div>
-            ) : (
-                <div className="flex flex-col flex-1 min-w-[320px] overflow-hidden relative">
-                    <div className="flex-1 flex flex-col overflow-y-auto p-5 custom-scrollbar pb-28">
-                        {messages.map((msg, idx) => (
-                            <div key={idx} className="animate-fade-in mb-6 group">
-                                <div className="flex items-start gap-3">
-                                    <div className={`mt-0.5 w-7 h-7 rounded-md flex items-center justify-center shrink-0 border border-white/5 shadow-sm ${msg.role === 'user' ? 'bg-slate-700' : 'bg-gradient-to-b from-purple-500 to-indigo-600'}`}>
-                                        {msg.role === 'user' ? <User className="w-4 h-4 text-white" /> : <Bot className="w-4 h-4 text-white" />}
-                                    </div>
-                                    <div className="flex-1 min-w-0">
-                                        <div className="font-semibold text-xs mb-1 opacity-50 tracking-wide uppercase">
-                                            {msg.role === 'user' ? 'You' : 'Antigravity AI'}
-                                        </div>
-                                        <div className="text-[13px] leading-relaxed opacity-90 break-words" style={{ color: themeConfig.ui.text }}>
-                                            {msg.text}
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        ))}
-                        {loading && (
-                            <div className="flex items-start gap-3 mb-6">
-                                <div className="mt-0.5 w-7 h-7 rounded-md flex items-center justify-center shrink-0 border border-white/5 shadow-sm bg-gradient-to-b from-purple-500 to-indigo-600">
-                                    <Bot className="w-4 h-4 text-white" />
-                                </div>
-                                <div className="flex items-center h-8">
-                                    <div className="flex items-center gap-1 opacity-70">
-                                        <div className="w-1.5 h-1.5 bg-current rounded-full animate-bounce"></div>
-                                        <div className="w-1.5 h-1.5 bg-current rounded-full animate-bounce delay-75"></div>
-                                        <div className="w-1.5 h-1.5 bg-current rounded-full animate-bounce delay-150"></div>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-                        <div ref={messagesEndRef} />
-                    </div>
-
-                    {/* Input Area - Floating Pill */}
-                    <div className="absolute bottom-4 left-4 right-4">
-                        <div className={`relative flex items-center p-1.5 rounded-full border shadow-2xl backdrop-blur-xl transition-all focus-within:ring-2 ring-blue-500/30 ${themeConfig.name === 'Snow White' ? 'bg-white/90 border-slate-200' : 'bg-black/40 border-white/10'}`}>
-                            <div className="pl-3 pr-2 py-1.5 flex-1">
-                                <input
-                                    type="text"
-                                    value={input}
-                                    onChange={(e) => setInput(e.target.value)}
-                                    onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-                                    placeholder="Ask AI anything..."
-                                    className="w-full bg-transparent text-sm outline-none placeholder:text-slate-500"
-                                    style={{ color: themeConfig.ui.text }}
-                                />
-                            </div>
-                            <button
-                                onClick={handleSend}
-                                disabled={!input.trim() || loading}
-                                className="p-2 rounded-full bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50 disabled:bg-slate-700 transition-all shadow-lg hover:shadow-blue-500/30 shrink-0"
-                            >
-                                <ArrowUpRight className="w-4 h-4" />
-                            </button>
+            <div className="flex min-w-[300px] flex-1 flex-col overflow-hidden">
+                <div aria-live="polite" className="custom-scrollbar flex-1 overflow-y-auto p-4">
+                    {messages.length === 0 && (
+                        <div className="py-1 text-xs leading-5 opacity-65">
+                            {unavailable ? 'AI assistance is not available on this deployment. Shared editing works without it.' : availability === 'mock' ? 'Demo assistant: responses are simulated.' : 'Ask for an explanation, debugging help, or a review of the current file. Your prompt and current file are sent to the configured AI provider.'}
                         </div>
-                    </div>
+                    )}
+                    {messages.map((message, index) => (
+                        <div key={`${message.role}-${index}`} className="mb-5 flex items-start gap-3">
+                            <div className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg" style={{ background: `${themeConfig.ui.accent}12`, color: message.role === 'user' ? themeConfig.ui.text : themeConfig.ui.accent }}>
+                                {message.role === 'user' ? <UserRound className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                                <div className="mb-1 font-mono text-xs uppercase tracking-[0.14em] opacity-45">{message.role === 'user' ? 'You' : 'Assistant'}</div>
+                                <div className="whitespace-pre-wrap break-words text-sm leading-5" style={{ color: themeConfig.ui.text }}>
+                                    {message.content || (loading && index === messages.length - 1 ? 'Thinking...' : '')}
+                                </div>
+                            </div>
+                        </div>
+                    ))}
+                    {error && <div role="alert" className="focus-context-error border border-red-500/40 bg-red-500/10 p-3 text-xs leading-5">{error}</div>}
+                    <div ref={messagesEndRef} />
                 </div>
-            )}
-        </div>
+
+                <div className="border-t p-3" style={{ borderColor: themeConfig.ui.border }}>
+                    <label htmlFor="ai-chat-input" className="sr-only">Message the code assistant</label>
+                    <div className="focus-context-input flex items-end border" style={{ borderColor: themeConfig.ui.border }}>
+                        <textarea
+                            disabled={unavailable}
+                            id="ai-chat-input"
+                            value={input}
+                            onChange={(event) => setInput(event.target.value)}
+                            onKeyDown={(event) => {
+                                if (event.key === 'Enter' && !event.shiftKey) {
+                                    event.preventDefault();
+                                    void handleSend();
+                                }
+                            }}
+                            placeholder="Ask about this file"
+                            rows={2}
+                            className="min-h-11 flex-1 resize-none bg-transparent px-3 py-2 text-sm outline-none placeholder:opacity-55"
+                            style={{ color: themeConfig.ui.text }}
+                        />
+                        <button
+                            onClick={() => void handleSend()}
+                            disabled={unavailable || !input.trim() || loading}
+                            className="m-1 grid h-11 w-11 shrink-0 place-items-center rounded-xl text-white transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-35"
+                            style={{ backgroundColor: themeConfig.ui.accent }}
+                            aria-label={loading ? 'Assistant is responding' : 'Send message'}
+                        >
+                            <Send className="h-4 w-4" />
+                        </button>
+                    </div>
+                    <p className="mt-2 font-mono text-xs uppercase tracking-[0.12em] opacity-35">Enter to send · Shift+Enter for a new line</p>
+                </div>
+            </div>
+        </aside>
     );
 };
 

@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { FileNode, RoomType, WorkspaceTheme, RemoteCursor, User } from '../../types';
+import React, { lazy, Suspense, useState, useEffect, useRef } from 'react';
+import { FileNode, RoomType, WorkspaceTheme, RemoteCursor, User, ExecAck } from '../../types';
 import { WORKSPACE_THEME_CONFIG, LANGUAGE_MAP } from '../../constants';
 import { useAuth } from '../auth/hooks/useAuth';
 import { useSocket } from '../../stores/EventSocketContext';
@@ -9,51 +9,76 @@ import {
     FileText, Play, Settings, Plus,
     Terminal as TerminalIcon, X, Code2, LogOut, Trash2,
     PenTool, PanelLeftClose, PanelLeftOpen,
-    Loader2, FolderPlus
+    Loader2, FolderPlus, CircleUserRound, FolderTree, Bot
 } from 'lucide-react';
 
 import { addNodeToTree, removeNodeFromTree, updateNodeInTree, findNode } from './helpers/tree';
-import { getUserColor } from './helpers/colors';
 import ToastContainer from './components/ToastContainer';
 import StatusBar from './components/StatusBar';
-import TldrawBoard from './whiteboard/TldrawBoard';
 import { FileTreeItem, FileContextMenu } from './panels/FileExplorer';
 import AIChatPanel from './panels/AIChatPanel';
 import TerminalPanel from './panels/TerminalPanel';
 import ParticipantsPanel from './participants/ParticipantsPanel';
+import PresenceStrip from './participants/PresenceStrip';
 import InviteModal from './participants/InviteModal';
 import WorkspaceSettings from './settings/WorkspaceSettings';
 import { FABController } from './FABController';
 import { useKeyboardShortcut } from '../../hooks/useKeyboardShortcut';
 import { useCollaboration } from './collaboration/useCollaboration';
+import { useJoinApproval } from './hooks/useJoinApproval';
+import { JoinApprovalModal } from './components/JoinApprovalModal';
+import { WaitingForHost } from './components/WaitingForHost';
+import { resolveRemoteCursors } from './collaboration/remoteCursors';
+import { useReadiness } from './hooks/useReadiness';
 
 type LayoutMode = 'connected' | 'separated';
 type TerminalLine = { type: 'stdout' | 'stderr' | 'info' | 'system'; text: string };
 
+const TldrawBoard = import.meta.env.VITE_ENABLE_WHITEBOARD === 'false' ? null : lazy(() => import('./whiteboard/TldrawBoard'));
+
+// Client-side run gating (UX only — the server is the enforcement point, see
+// runnableFile() in server/rooms/config.ts). Keyed by LANGUAGE_MAP[lang].runtime;
+// cpp rooms carry runtime 'c++', so that's the live key (a bare 'cpp' key would be
+// unreachable here — the map is keyed on runtime, not the LANGUAGE_MAP id).
+const EXT_BY_LANG: Record<string, string> = { javascript: 'js', typescript: 'ts', python: 'py', java: 'java', 'c++': 'cpp', go: 'go' };
+const fileMatchesRoomLanguage = (name: string, lang: string | undefined) =>
+    !!name.includes('.') && name.split('.').pop()!.toLowerCase() === (EXT_BY_LANG[lang?.toLowerCase() ?? ''] ?? '__none__');
+
+const findFirstFileId = (nodes: FileNode[]): string => {
+    for (const node of nodes) {
+        if (node.type === 'file') return node.id;
+        const nested = findFirstFileId(node.children ?? []);
+        if (nested) return nested;
+    }
+    return '';
+};
+
 
 export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomType, sessionName: string, language: string, roomId: string }) => {
     const navigate = useNavigate();
+    const runtime = useReadiness();
     const { user } = useAuth();
     const { socket, joinRoom, leaveRoom, pauseRoom, deleteSession, updateUserStatus, isConnected } = useSocket();
+    const { phase: joinPhase, denyReason, requests: joinRequests, respond: respondToJoinRequest, markAdmitted, wasRecentlyApproved } = useJoinApproval(socket, roomId);
 
     // Realtime State
     const [toasts, setToasts] = useState<{ id: string, message: string, type: 'info' | 'warning' }[]>([]);
     const [remoteCursors, setRemoteCursors] = useState<RemoteCursor[]>([]);
     const [participants, setParticipants] = useState<User[]>([]);
     const [hostId, setHostId] = useState<string | null>(null);
+    // Local participant's server-assigned palette color (Task 3), read off room-state.
+    // Fixed for the room's lifetime — no other event needs to update it.
+    const [myColor, setMyColor] = useState<string | null>(null);
     const [collabReady, setCollabReady] = useState(false);
+    const [roomStateReady, setRoomStateReady] = useState(false);
 
     const [currentSessionName, setCurrentSessionName] = useState(sessionName);
     const [activeTab, setActiveTab] = useState<'editor' | 'whiteboard'>('editor');
 
-    // Initialize files with a default starter file immediately
-    const [files, setFiles] = useState<FileNode[]>(() => {
-        const config = LANGUAGE_MAP[language] || LANGUAGE_MAP['javascript'];
-        return [{ id: 'main', name: `main.${config.ext}`, type: 'file', language, content: config.defaultContent }];
-    });
-
-    // Initialize activeFileId to main
-    const [activeFileId, setActiveFileId] = useState<string>('main');
+    // Room metadata is authoritative. Keeping this empty prevents a late joiner
+    // from flashing or editing a local Hello World before the room state arrives.
+    const [files, setFiles] = useState<FileNode[]>([]);
+    const [activeFileId, setActiveFileId] = useState<string>('');
     const [currentLanguage, setCurrentLanguage] = useState(language);
 
     // Layout State
@@ -62,7 +87,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
     const [isConsoleOpen, setIsConsoleOpen] = useState(true);
     const [terminalOutput, setTerminalOutput] = useState<TerminalLine[]>([]);
     const [isRunning, setIsRunning] = useState(false);
-    const [isAiOpen, setIsAiOpen] = useState(false);
+    const [isAiOpen, setIsAiOpen] = useState(() => window.innerWidth >= 1280);
     const [showStatusBar, setShowStatusBar] = useState(user?.preferences?.showStatusBar ?? true);
 
     const [isSplit, setIsSplit] = useState(false);
@@ -81,7 +106,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
 
     const [fabEnabled, setFabEnabled] = useState(false);
     const [fabOpen, setFabOpen] = useState(false);
-    const [fabColor, setFabColor] = useState<'colorful' | 'theme'>('colorful');
+    const [fabColor, setFabColor] = useState<'colorful' | 'theme'>('theme');
     const [toastSounds, setToastSounds] = useState(true);
 
     const [renamingFileId, setRenamingFileId] = useState<string | null>(null);
@@ -110,7 +135,15 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
         { key: 'F', ctrlKey: true, shiftKey: true, action: () => setFabEnabled(prev => !prev) },
     ]);
 
-    const { ydoc, provider } = useCollaboration(roomId, user?.id, collabReady);
+    const { ydoc, provider, isSynced, hasSynced, syncError, hasPendingChanges } = useCollaboration(roomId, user?.id, collabReady);
+
+    useEffect(() => {
+        const warn = (event: BeforeUnloadEvent) => {
+            if (provider?.hasUnsyncedChanges) { event.preventDefault(); event.returnValue = ''; }
+        };
+        window.addEventListener('beforeunload', warn);
+        return () => window.removeEventListener('beforeunload', warn);
+    }, [provider]);
 
     const getYText = (fileId: string) => ydoc.getText(`file:${fileId}`);
 
@@ -141,6 +174,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
 
     useEffect(() => {
         const handleActivity = () => {
+            if (document.visibilityState !== "visible") return;
             if (idleTimeoutRef.current) { clearTimeout(idleTimeoutRef.current); idleTimeoutRef.current = null; }
             idleTimeoutRef.current = setTimeout(() => { updateUserStatus(roomId, 'away'); }, 15000);
             updateUserStatus(roomId, 'active');
@@ -150,12 +184,14 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
             if (!throttleTimeout) { handleActivity(); throttleTimeout = setTimeout(() => { throttleTimeout = null; }, 2000); }
             else { if (idleTimeoutRef.current) { clearTimeout(idleTimeoutRef.current); idleTimeoutRef.current = setTimeout(() => { updateUserStatus(roomId, 'away'); }, 15000); } }
         };
+        const visibilityChanged = () => { if (document.hidden) updateUserStatus(roomId, 'away'); };
+        document.addEventListener('visibilitychange', visibilityChanged);
         window.addEventListener('mousemove', throttledActivity);
         window.addEventListener('keydown', throttledActivity);
         window.addEventListener('click', throttledActivity);
-        updateUserStatus(roomId, 'active');
         idleTimeoutRef.current = setTimeout(() => { updateUserStatus(roomId, 'away'); }, 15000);
         return () => {
+            document.removeEventListener('visibilitychange', visibilityChanged);
             window.removeEventListener('mousemove', throttledActivity);
             window.removeEventListener('keydown', throttledActivity);
             window.removeEventListener('click', throttledActivity);
@@ -169,8 +205,17 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
             if (!isResizing) return;
             e.preventDefault();
             if (isResizing === 'explorer') { setExplorerWidth(Math.max(160, Math.min(600, e.clientX))); }
-            else if (isResizing === 'console') { setConsoleHeight(Math.max(40, Math.min(window.innerHeight - 100, window.innerHeight - e.clientY))); }
-            else if (isResizing === 'split' && editorsContainerRef.current) { const rect = editorsContainerRef.current.getBoundingClientRect(); setSplitRatio(Math.max(0.2, Math.min(0.8, (e.clientX - rect.left) / rect.width))); }
+            else if (isResizing === 'console') {
+                const availableHeight = editorsContainerRef.current?.parentElement?.getBoundingClientRect().height ?? window.innerHeight;
+                setConsoleHeight(Math.max(120, Math.min(availableHeight * 0.58, window.innerHeight - e.clientY - 38)));
+            }
+            else if (isResizing === 'split' && editorsContainerRef.current) {
+                const rect = editorsContainerRef.current.getBoundingClientRect();
+                const nextRatio = window.innerWidth < 900
+                    ? (e.clientY - rect.top) / rect.height
+                    : (e.clientX - rect.left) / rect.width;
+                setSplitRatio(Math.max(0.2, Math.min(0.8, nextRatio)));
+            }
         };
         const handleMouseUp = () => { setIsResizing(null); document.body.style.cursor = 'default'; document.body.style.userSelect = 'auto'; };
         if (isResizing) { window.addEventListener('mousemove', handleMouseMove); window.addEventListener('mouseup', handleMouseUp); document.body.style.cursor = isResizing === 'console' ? 'row-resize' : 'col-resize'; document.body.style.userSelect = 'none'; }
@@ -180,22 +225,18 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
     useEffect(() => {
         if (!socket || !roomId) return;
         const onRoomState = ({ files: initialFiles, participants: initialParticipants }: { files: FileNode[]; participants: User[] }) => {
-            if (initialFiles && initialFiles.length > 0) {
-                setFiles(initialFiles);
-                const activeFileExists = initialFiles.some((f: FileNode) => f.id === activeFileId);
-                if (!activeFileExists) {
-                    const findFirstFile = (nodes: FileNode[]): string | null => {
-                        for (const n of nodes) {
-                            if (n.type === 'file') return n.id;
-                            if (n.children) { const res = findFirstFile(n.children); if (res) return res; }
-                        }
-                        return null;
-                    };
-                    const first = findFirstFile(initialFiles);
-                    if (first) setActiveFileId(first);
-                }
+            const authoritativeFiles = initialFiles ?? [];
+            setFiles(authoritativeFiles);
+            setActiveFileId((current) => findNode(authoritativeFiles, current)?.type === 'file' ? current : findFirstFileId(authoritativeFiles));
+            setRoomStateReady(true);
+            if (initialParticipants) {
+                setParticipants(initialParticipants);
+                const me = initialParticipants.find(p => p.id === user?.id);
+                if (me?.color) setMyColor(me.color);
             }
-            if (initialParticipants) setParticipants(initialParticipants);
+            // Receiving room-state means we're admitted — covers both the direct-join
+            // path and the join-approval path (host approved, then room-state arrives).
+            markAdmitted();
             // Membership is now registered server-side — safe to connect Hocuspocus.
             setCollabReady(true);
         };
@@ -205,7 +246,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
             if (config.hostId) setHostId(config.hostId);
         };
         const onTerminalOutput = (line: TerminalLine) => {
-            setTerminalOutput(prev => [...prev, line]);
+            setTerminalOutput(prev => [...prev.slice(-499), line]);
             if (!isConsoleOpen) setIsConsoleOpen(true);
         };
         const onUserJoined = (joinedUser: User) => {
@@ -214,7 +255,16 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
                 if (idx !== -1) { const newArr = [...prev]; newArr[idx] = joinedUser; return newArr; }
                 return [...prev, joinedUser];
             });
-            addToast(`${joinedUser.name} joined the session`, 'info');
+            // Join toast now follows the host's notifyOnJoin setting — see the
+            // 'join-notification' listener below (host-only by server construction).
+        };
+        // Host-only: the server only emits this when notifyOnJoin is true for the room's
+        // host, and only to the host's own sockets. Suppress the toast for a user the host
+        // just approved via the modal (respond() records the name for a short window) —
+        // otherwise the host gets a redundant "X joined" right after clicking "Let them in".
+        const onJoinNotification = ({ userName }: { userName: string }) => {
+            if (wasRecentlyApproved(userName)) return;
+            addToast(`${userName} joined the session`, 'info');
         };
         const onUserPaused = ({ userId }: { userId: string }) => { setParticipants(prev => prev.map(p => p.id === userId ? { ...p, status: 'paused' as const } : p)); };
         const onUserUpdated = (updatedUser: User) => { setParticipants(prev => prev.map(p => p.id === updatedUser.id ? { ...p, ...updatedUser } : p)); };
@@ -235,6 +285,13 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
         const onFileCreate = ({ file, parentId }: { file: FileNode, parentId?: string }) => {
             setFiles(prev => addNodeToTree(prev, parentId || null, file));
             addToast(`${file.type === 'folder' ? 'Folder' : 'File'} ${file.name} created`, 'info');
+        };
+        // The server refused a change already shown here: go back to the real tree.
+        const onFileRejected = ({ files: actual, reason }: { files: FileNode[]; reason: string }) => {
+            setFiles(actual);
+            setActiveFileId((current) => findNode(actual, current)?.type === 'file' ? current : findFirstFileId(actual));
+            setSecondaryFileId((current) => current && findNode(actual, current) ? current : null);
+            addToast(reason, 'warning');
         };
         const onFileDelete = ({ fileId }: { fileId: string }) => {
             setFiles(prev => removeNodeFromTree(prev, fileId));
@@ -261,24 +318,31 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
         socket.on('user:kicked', onUserKicked);
         socket.on('session-ended', onSessionEnded);
         socket.on('file:create', onFileCreate);
+        socket.on('file:rejected', onFileRejected);
         socket.on('file:delete', onFileDelete);
         socket.on('file:rename', onFileRename);
         socket.on('file:move', onFileMove);
+        socket.on('join-notification', onJoinNotification);
 
-        joinRoom(roomId, { language, name: sessionName, type: mode });
+        const rejoin = () => joinRoom(roomId, { language, name: sessionName, type: mode });
+        socket.on('connect', rejoin);
+        if (socket.connected) rejoin();
         return () => {
+            socket.off('connect', rejoin);
             socket.off('room-state', onRoomState); socket.off('room-config', onRoomConfig); socket.off('terminal:output', onTerminalOutput);
             socket.off('user:joined', onUserJoined); socket.off('user:paused', onUserPaused); socket.off('user:updated', onUserUpdated);
             socket.off('user:left', onUserLeft); socket.off('user:kicked', onUserKicked); socket.off('session-ended', onSessionEnded);
+            socket.off('file:rejected', onFileRejected);
             socket.off('file:create', onFileCreate); socket.off('file:delete', onFileDelete);
             socket.off('file:rename', onFileRename); socket.off('file:move', onFileMove);
+            socket.off('join-notification', onJoinNotification);
             if (sessionCleanupIntent.current === 'end' || sessionCleanupIntent.current === 'leave') { leaveRoom(roomId); } else { pauseRoom(roomId); }
         };
     }, [socket, roomId, user, navigate, joinRoom, leaveRoom, pauseRoom, language, sessionName, mode]);
 
     useEffect(() => {
         const interval = setInterval(() => {
-            if (hasUnsavedChanges.current && filesRef.current.length > 0) { localStorage.setItem(`codecollab_room_${roomId}_files`, JSON.stringify(filesRef.current)); hasUnsavedChanges.current = false; addToast('Auto-saved to local storage', 'info'); }
+            if (hasUnsavedChanges.current && filesRef.current.length > 0) { try { localStorage.setItem(`codecollab_room_${roomId}_files`, JSON.stringify(filesRef.current)); hasUnsavedChanges.current = false; } catch { addToast('Local recovery copy could not be saved. Keep this page open until synchronization completes.', 'warning'); } }
         }, 30000);
         return () => clearInterval(interval);
     }, [roomId]);
@@ -288,10 +352,42 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
         setToasts(prev => [...prev, { id, message, type }]);
         setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 3000);
     };
-    useEffect(() => { setTerminalOutput([{ type: 'info', text: `Runtime ready (${currentLanguage}).` }]); }, [currentLanguage]);
+    useEffect(() => { setTerminalOutput(prev => prev.at(-1)?.text === runtime.message ? prev : [...prev.slice(-499), { type: 'info', text: runtime.message }]); }, [runtime.message]);
+
+    // Awareness identity: y-codemirror.next reads user.name/color/colorLight for
+    // remote selections. Avatar/id also power our editor and whiteboard presence.
+    useEffect(() => {
+        if (!provider || !user) return;
+        const c = myColor ?? '#8b67e8';
+        provider.awareness?.setLocalStateField('user', { id: user.id, name: user.name, avatar: user.avatar, color: c, colorLight: c + '33' });
+    }, [provider, myColor, user]);
+
+    useEffect(() => {
+        provider?.awareness?.setLocalStateField('workspace', { activeTab });
+    }, [provider, activeTab]);
+
+    useEffect(() => {
+        const awareness = provider?.awareness;
+        if (!awareness) {
+            setRemoteCursors([]);
+            return;
+        }
+        const updateCursors = () => setRemoteCursors(resolveRemoteCursors(awareness.getStates(), awareness.clientID, ydoc, filesRef.current));
+        awareness.on('change', updateCursors);
+        updateCursors();
+        return () => awareness.off('change', updateCursors);
+    }, [provider, ydoc, files]);
+    // RULES-OF-HOOKS SENTINEL: last hook above. Add new hooks ABOVE this line only.
 
     const activeFile = findNode(files, activeFileId);
     const secondaryFile = findNode(files, secondaryFileId || '');
+
+    // Run gating (UX only — server enforces via runnableFile()). Not a hook: plain
+    // derived values recomputed each render, safe below the rules-of-hooks sentinel.
+    const roomLangConfig = LANGUAGE_MAP[currentLanguage] || LANGUAGE_MAP['javascript'];
+    const runnable = !!activeFile && activeFile.type === 'file' && fileMatchesRoomLanguage(activeFile.name, roomLangConfig.runtime);
+    const secondaryRunnable = !!secondaryFile && secondaryFile.type === 'file' && fileMatchesRoomLanguage(secondaryFile.name, roomLangConfig.runtime);
+    const runDisabledTitle = `This is a ${roomLangConfig.runtime} room — only .${EXT_BY_LANG[roomLangConfig.runtime?.toLowerCase()] ?? '?'} files can run`;
 
     const updateFileContent = (value: string | undefined, fileId: string) => {
         setFiles(prev => updateNodeInTree(prev, fileId, { content: value || '' }));
@@ -304,40 +400,56 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
 
     const emitLine = (type: TerminalLine['type'], text: string) => {
         const line: TerminalLine = { type, text };
-        setTerminalOutput(prev => [...prev, line]);
-        socket?.emit('terminal:output', { roomId, line });
+        setTerminalOutput(prev => [...prev.slice(-499), line]);
+        // The server drops lines over 10,000 characters, so shorten what others receive.
+        const shared = text.length > 10_000 ? `${text.slice(0, 9_900)}\n… (shortened; run the file to see all output)` : text;
+        socket?.emit('terminal:output', { roomId, line: { type, text: shared } });
     };
 
     const handleRunCode = async (targetFile: FileNode | null | undefined) => {
+        if (isRunning || !runtime.available || !isSynced || provider?.hasUnsyncedChanges) return;
         if (!targetFile || targetFile.type === 'folder') return;
         if (!socket || !isConnected) {
             emitLine('stderr', 'Not connected to the server.');
             return;
         }
+        // Defense in depth: the Run buttons are already disabled when !runnable, but
+        // guard here too in case handleRunCode ever gets a non-button call site.
+        if (!fileMatchesRoomLanguage(targetFile.name, roomLangConfig.runtime)) {
+            emitLine('stderr', runDisabledTitle);
+            return;
+        }
         setIsRunning(true);
         if (!isConsoleOpen) setIsConsoleOpen(true);
         setTerminalOutput([]);
-        const config = LANGUAGE_MAP[currentLanguage] || LANGUAGE_MAP['javascript'];
-        const startTime = performance.now();
+        // The ▶ running indicator is execution metadata — gated behind the setting.
+        if (executionMeta) emitLine('system', `▶ Running ${targetFile.name}…`);
 
-        if (executionMeta) emitLine('system', `[Running] ${targetFile.name}...`);
-
-        // Yjs is the source of truth for content; tree content is a legacy fallback.
-        const code = getYText(targetFile.id).toString() || targetFile.content || '';
-
-        const result = await new Promise<{ stdout: string; stderr: string; exitCode: number }>((resolve) => {
-            const timeout = setTimeout(() => resolve({ stdout: '', stderr: 'Execution timed out after 35 seconds.', exitCode: 1 }), 35000);
-            socket.emit('execute-code', { roomId, language: config.runtime, code }, (res: { stdout: string; stderr: string; exitCode: number }) => {
+        const startedAt = Date.now();
+        // The server reads file content itself (Hocuspocus/Redis is the source of
+        // truth) — the client only needs to name the file to run.
+        const result = await new Promise<ExecAck>((resolve) => {
+            const timeout = setTimeout(() => resolve({ stdout: '', stderr: 'Execution timed out after 50 seconds.', exitCode: 1, kind: 'executor-down' }), 50000);
+            socket.emit('execute-code', { roomId, fileId: targetFile.id }, (res: ExecAck) => {
                 clearTimeout(timeout);
                 resolve(res);
             });
         });
-        const duration = ((performance.now() - startTime) / 1000).toFixed(3);
+        const elapsed = Date.now() - startedAt;
 
+        // Program output is ALWAYS shown — never gated behind executionMeta.
         if (result.stdout) emitLine('stdout', result.stdout);
         if (result.stderr) emitLine('stderr', result.stderr);
-        if (!result.stdout && !result.stderr) emitLine('info', 'Program finished with no output.');
-        if (executionMeta) emitLine('system', `[Done] exited in ${duration}s`);
+        switch (result.kind) {
+            // ✓/✗ timing + exit-code lines are metadata → only with the setting on.
+            case 'success': if (executionMeta) emitLine('system', `✓ exited 0 in ${elapsed}ms`); break;
+            case 'runtime-error': if (executionMeta) emitLine('system', `✗ exited ${result.exitCode} in ${elapsed}ms`); break;
+            case 'compile-error': if (executionMeta) emitLine('system', '✗ compilation failed'); break;
+            case 'quota': case 'rate-limited': case 'busy': case 'not-runnable': case 'forbidden': break; // stderr already explains
+            // Essential feedback, always shown — but the server's executor-down stderr
+            // already ends with "(npm run piston:up)", so only add the tip when it didn't.
+            case 'executor-down': if (!result.stderr) emitLine('info', 'Tip: start the local execution engine with `npm run piston:up`.'); break;
+        }
 
         setIsRunning(false);
     };
@@ -452,64 +564,127 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
 
     const isSeparated = layoutMode === 'separated';
     const isObsidian = theme === 'Obsidian Black';
+    const isFocusFusion = theme === 'Default';
     const bgStyle = (isObsidian && isSeparated) ? '#111111' : currentThemeConfig.ui.bg;
+    const chromeThemeConfig = isFocusFusion ? {
+        ...currentThemeConfig,
+        ui: {
+            ...currentThemeConfig.ui,
+            bg: '#eef5fc',
+            sidebar: '#f8fbff',
+            header: 'rgba(248, 251, 255, 0.86)',
+            border: '#bdcce0',
+            text: '#101b34',
+            glass: 'rgba(248, 251, 255, 0.82)',
+            menuBg: '#f8fbff',
+            panelBg: 'rgba(248, 251, 255, 0.9)'
+        }
+    } : currentThemeConfig;
+
+    // Joiner isn't admitted yet (host has join-approval on) — show the waiting/denied
+    // pane instead of the workspace body. collabReady only flips true inside onRoomState
+    // above, so Hocuspocus never connects while we're stuck here.
+    // RULES-OF-HOOKS GUARD: this early return must stay below every hook call (see sentinel ~line 309). No lint enforces this — repo has no ESLint.
+    if (joinPhase === 'waiting' || joinPhase === 'denied') {
+        return <WaitingForHost denied={joinPhase === 'denied'} reason={denyReason} />;
+    }
+
+    if (syncError && !hasSynced) {
+        return (
+            <main className="fixed inset-0 grid place-items-center bg-[#eef5fc] px-6 text-[#101b34]">
+                <div className="max-w-md rounded-3xl border border-[#bdcce0] bg-white/80 p-8 text-center shadow-xl backdrop-blur-xl">
+                    <h1 className="text-lg font-semibold">Room synchronization paused</h1>
+                    <p className="mt-2 text-sm leading-6 text-slate-600">{syncError}</p>
+                    <button onClick={() => navigate('/dashboard')} className="mt-6 min-h-11 rounded-xl bg-[#3157d5] px-5 text-sm font-semibold text-white transition hover:brightness-105">Back to dashboard</button>
+                </div>
+            </main>
+        );
+    }
+
+    if (!roomStateReady || !hasSynced) {
+        return (
+            <main className="fixed inset-0 grid place-items-center bg-[#eef5fc] px-6 text-[#101b34]">
+                <div role="status" aria-live="polite" className="flex max-w-md items-center gap-4 rounded-3xl border border-[#bdcce0] bg-white/80 px-7 py-6 shadow-xl backdrop-blur-xl">
+                    <Loader2 className="h-6 w-6 shrink-0 animate-spin text-[#3157d5]" aria-hidden="true" />
+                    <div>
+                        <h1 className="text-sm font-semibold">Syncing room</h1>
+                        <p className="mt-1 text-xs leading-5 text-slate-600">Loading the latest files, editor state, and shared canvas.</p>
+                    </div>
+                </div>
+            </main>
+        );
+    }
 
     return (
         <div
-            className="font-sans transition-colors duration-300 fixed inset-0 overflow-hidden"
-            style={{ background: bgStyle, color: currentThemeConfig.ui.text, zIndex: 10 }}
+            className="focus-workspace fixed inset-0 overflow-hidden font-sans transition-colors duration-300"
+            data-focus-fusion={isFocusFusion ? 'true' : 'false'}
+            style={{
+                background: bgStyle,
+                color: currentThemeConfig.ui.text,
+                zIndex: 10,
+                '--focus-accent': currentThemeConfig.ui.accent,
+                '--focus-collab': currentThemeConfig.ui.secondaryAccent,
+                '--focus-editor': currentThemeConfig.ui.panelBg,
+                '--focus-editor-line': currentThemeConfig.ui.border,
+                '--focus-chrome': chromeThemeConfig.ui.glass,
+                '--focus-chrome-solid': chromeThemeConfig.ui.menuBg,
+                '--focus-chrome-text': chromeThemeConfig.ui.text,
+                '--focus-chrome-line': chromeThemeConfig.ui.border,
+            } as React.CSSProperties}
         >
             <ToastContainer toasts={toasts} removeToast={(id) => setToasts(prev => prev.filter(t => t.id !== id))} />
 
             {/* ── Header ─────────────────────────────────────────────────────── */}
             <header
-                className="absolute top-0 left-0 right-0 flex flex-row items-center justify-between px-4 z-30"
-                style={{ height: '48px', background: isSeparated ? currentThemeConfig.ui.panelBg : currentThemeConfig.ui.glass, borderBottom: `1px solid ${currentThemeConfig.ui.border}` }}
+                className="focus-workspace-header absolute z-30 flex flex-row items-center justify-between"
+                style={{ background: chromeThemeConfig.ui.header, borderColor: chromeThemeConfig.ui.border, color: chromeThemeConfig.ui.text }}
             >
                 {/* Left — logo + session breadcrumb */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0, flex: '0 1 auto' }}>
+                <div className="focus-workspace-identity">
                     <button
                         onClick={() => navigate('/dashboard')}
-                        className="flex items-center gap-2 opacity-90 hover:opacity-100 transition-opacity"
-                        style={{ display: 'flex', alignItems: 'center', gap: '7px', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+                        className="focus-brand-link"
+                        aria-label="Go to dashboard"
                     >
                         <div className="p-1.5 rounded-lg" style={{ background: currentThemeConfig.ui.accent, borderRadius: '8px', padding: '6px' }}>
-                            <Code2 className="w-4 h-4" style={{ width: '16px', height: '16px', color: theme === 'Obsidian Black' ? '#000' : '#fff' }} />
+                            <Code2 className="w-4 h-4" style={{ width: '16px', height: '16px', color: theme === 'Obsidian Black' ? '#101b34' : '#fff' }} />
                         </div>
-                        <span className="font-bold text-sm tracking-tight hidden md:block" style={{ fontWeight: 700, fontSize: '13px', letterSpacing: '-0.01em', color: currentThemeConfig.ui.text }}>CodeCollab</span>
+                        <span className="focus-brand-name">CodeCollab</span>
                     </button>
 
-                    <div style={{ width: '1px', height: '18px', background: currentThemeConfig.ui.border, flexShrink: 0 }} />
+                    <div className="focus-header-divider" />
 
-                    <div style={{ minWidth: 0 }}>
+                    <div className="focus-session-copy">
                         <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                            <span className="font-semibold text-xs truncate" style={{ fontWeight: 600, fontSize: '12px', color: currentThemeConfig.ui.text, maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{currentSessionName}</span>
-                            <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded" style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.07em', padding: '2px 6px', borderRadius: '4px', background: `${currentThemeConfig.ui.accent}22`, color: currentThemeConfig.ui.accent, border: `1px solid ${currentThemeConfig.ui.accent}40` }}>{mode}</span>
+                            <span className="focus-session-name">{currentSessionName}</span>
+                            <span className="rounded-lg px-1.5 py-0.5 text-xs font-bold uppercase tracking-wider" style={{ background: `${currentThemeConfig.ui.accent}22`, color: currentThemeConfig.ui.accent, border: `1px solid ${currentThemeConfig.ui.accent}40` }}>{mode}</span>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
-                            <span className="font-mono text-[10px]" style={{ fontFamily: 'monospace', fontSize: '10px', opacity: 0.45, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{currentLanguage}</span>
-                            <span style={{ fontSize: '10px', opacity: 0.2 }}>·</span>
-                            <span className="font-mono text-[10px] select-all" style={{ fontFamily: 'monospace', fontSize: '10px', opacity: 0.3 }} title="Room ID">{roomId}</span>
+                            <span className="font-mono text-xs font-semibold uppercase tracking-wider opacity-45">{currentLanguage}</span>
+                            <span className="text-xs opacity-20" aria-hidden="true">·</span>
+                            <span className="select-all font-mono text-xs opacity-30" title="Room ID">{roomId}</span>
                         </div>
                     </div>
                 </div>
 
                 {/* Center — tab switcher */}
-                <div
-                    className="flex items-center rounded-xl border"
-                    style={{ display: 'flex', alignItems: 'center', padding: '3px', borderRadius: '10px', background: 'rgba(0,0,0,0.25)', borderColor: currentThemeConfig.ui.border, gap: '2px' }}
-                >
+                <div className="focus-view-switcher" role="tablist" aria-label="Workspace view">
                     <button
                         onClick={() => setActiveTab('editor')}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all"
-                        style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 12px', borderRadius: '7px', fontSize: '12px', fontWeight: 600, background: activeTab === 'editor' ? currentThemeConfig.ui.accent : 'transparent', color: activeTab === 'editor' ? '#fff' : `${currentThemeConfig.ui.text}70`, border: 'none', cursor: 'pointer', transition: 'all 0.15s' }}
+                        className={`focus-view-tab ${activeTab === 'editor' ? 'is-active' : ''}`}
+                        role="tab"
+                        aria-selected={activeTab === 'editor'}
                     >
                         <Code2 style={{ width: '13px', height: '13px' }} /> Editor
                     </button>
                     <button
                         onClick={() => setActiveTab('whiteboard')}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all"
-                        style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 12px', borderRadius: '7px', fontSize: '12px', fontWeight: 600, background: activeTab === 'whiteboard' ? currentThemeConfig.ui.secondaryAccent : 'transparent', color: activeTab === 'whiteboard' ? '#fff' : `${currentThemeConfig.ui.text}70`, border: 'none', cursor: 'pointer', transition: 'all 0.15s' }}
+                        disabled={!TldrawBoard}
+                        title={TldrawBoard ? 'Whiteboard' : 'Whiteboard is not enabled on this deployment'}
+                        className={`focus-view-tab focus-view-tab-collab ${activeTab === 'whiteboard' ? 'is-active' : ''}`}
+                        role="tab"
+                        aria-selected={activeTab === 'whiteboard'}
                     >
                         <PenTool style={{ width: '13px', height: '13px' }} /> Whiteboard
                     </button>
@@ -517,33 +692,35 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
 
                 {/* Right — participants + user menu */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
-                    {(mode === 'Collab' || mode === 'Interview') && (<ParticipantsPanel themeConfig={currentThemeConfig} onInvite={() => setShowInvite(true)} participants={participants} currentUserId={user?.id} hostId={hostId} onKick={handleKick} onFollow={handleFollow} />)}
+                    {(mode === 'Collab' || mode === 'Interview') && (<ParticipantsPanel themeConfig={chromeThemeConfig} onInvite={() => setShowInvite(true)} participants={participants} currentUserId={user?.id} hostId={hostId} onKick={handleKick} onFollow={handleFollow} />)}
                     <div className="relative" ref={userMenuRef}>
                         <button
                             onClick={() => setShowUserMenu(!showUserMenu)}
-                            className="flex items-center gap-3 transition-colors duration-200 rounded-full pl-4 pr-1.5 py-1.5 hover:bg-white/5 border border-transparent outline-none"
-                            onMouseEnter={e => (e.currentTarget.style.borderColor = currentThemeConfig.ui.border)}
+                            aria-label="Open workspace account menu"
+                            aria-expanded={showUserMenu}
+                            className="flex min-h-11 items-center gap-3 rounded-xl border border-transparent py-1.5 pl-3 pr-1.5 outline-none transition-colors duration-200 hover:bg-blue-500/[0.06]"
+                            onMouseEnter={e => (e.currentTarget.style.borderColor = chromeThemeConfig.ui.border)}
                             onMouseLeave={e => (e.currentTarget.style.borderColor = 'transparent')}
                         >
                             <div className="text-right hidden sm:flex flex-col justify-center translate-y-[1px]">
-                                <div className="text-[13px] font-bold leading-none tracking-tight mb-1" style={{ color: currentThemeConfig.ui.text }}>{user?.name || 'Developer'}</div>
-                                <div className="text-[9px] font-bold text-green-400 uppercase tracking-widest leading-none">{user?.tier || 'Free'} Plan</div>
+                                <div className="mb-1 text-sm font-bold leading-none tracking-tight" style={{ color: chromeThemeConfig.ui.text }}>{user?.name || 'Developer'}</div>
+                                <div className="text-xs font-bold uppercase leading-none tracking-widest" style={{ color: currentThemeConfig.ui.secondaryAccent }}>{user?.tier || 'Free'} Plan</div>
                             </div>
-                            <div className="relative shrink-0 w-8 h-8 rounded-full shadow-md" style={{ border: `1px solid ${currentThemeConfig.ui.border}` }}>
-                                <img src={user?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=Felix'} alt="User" className="w-full h-full rounded-full object-cover" />
-                                <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-green-500 rounded-full border-2" style={{ borderColor: bgStyle }}></div>
+                            <div className="relative grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full" style={{ border: `1px solid ${chromeThemeConfig.ui.border}` }}>
+                                {user?.avatar ? <img src={user.avatar} alt="" className="h-full w-full object-cover" /> : <CircleUserRound className="h-5 w-5 opacity-60" aria-hidden="true" />}
+                                <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-green-500 rounded-full border-2" style={{ borderColor: chromeThemeConfig.ui.header }}></div>
                             </div>
                         </button>
                         {showUserMenu && (
-                            <div className="absolute top-full right-0 mt-3 w-52 overflow-hidden rounded-lg shadow-2xl animate-fade-in border z-50" style={{ backgroundColor: currentThemeConfig.ui.menuBg, borderColor: currentThemeConfig.ui.border }}>
-                                <button onClick={() => { setShowSettings(true); setShowUserMenu(false); }} className="w-full text-left px-4 py-2.5 text-sm hover:brightness-125 flex items-center gap-2 transition" style={{ color: currentThemeConfig.ui.text }} onMouseEnter={(e) => e.currentTarget.style.backgroundColor = currentThemeConfig.ui.border} onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}>
+                            <div className="absolute top-full right-0 mt-3 w-52 overflow-hidden rounded-xl shadow-2xl animate-fade-in border z-50 backdrop-blur-xl" style={{ backgroundColor: chromeThemeConfig.ui.menuBg, borderColor: chromeThemeConfig.ui.border }}>
+                                <button onClick={() => { setShowSettings(true); setShowUserMenu(false); }} className="w-full text-left px-4 py-2.5 text-sm hover:brightness-105 flex items-center gap-2 transition" style={{ color: chromeThemeConfig.ui.text }} onMouseEnter={(e) => e.currentTarget.style.backgroundColor = chromeThemeConfig.ui.border} onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}>
                                     <Settings className="w-4 h-4 opacity-70" /> Settings
                                 </button>
                                 <div className="h-px bg-white/5 my-1" />
                                 {user?.id === hostId ? (
                                     <button onClick={() => { sessionCleanupIntent.current = 'end'; deleteSession(roomId); navigate('/dashboard'); }} className="w-full text-left px-4 py-2.5 text-sm text-red-400 hover:bg-red-500/10 flex items-center gap-2 transition"><Trash2 className="w-4 h-4" /> End Session</button>
                                 ) : (
-                                    <button onClick={() => { sessionCleanupIntent.current = 'leave'; deleteSession(roomId); navigate('/dashboard'); }} className="w-full text-left px-4 py-2.5 text-sm text-orange-400 hover:bg-orange-500/10 flex items-center gap-2 transition"><LogOut className="w-4 h-4" /> Leave Session</button>
+                                    <button onClick={() => { sessionCleanupIntent.current = 'leave'; deleteSession(roomId); navigate('/dashboard'); }} className="w-full text-left px-4 py-2.5 text-sm text-red-500 hover:bg-red-500/10 flex items-center gap-2 transition"><LogOut className="w-4 h-4" /> Leave Session</button>
                                 )}
                             </div>
                         )}
@@ -552,44 +729,58 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
             </header>
 
             <div
-                className={`absolute left-0 right-0 flex min-h-0 overflow-hidden ${isSeparated ? 'p-3 gap-3' : ''}`}
-                style={{
-                    top: '48px',
-                    bottom: (showStatusBar && activeTab === 'editor') ? '28px' : '0px',
-                    ...(isSeparated ? { padding: '12px', gap: '12px' } : {})
-                }}
+                className={`focus-workspace-body absolute flex min-h-0 overflow-hidden ${(showStatusBar && activeTab === 'editor') ? 'has-status' : ''} ${isSeparated ? 'is-separated' : ''}`}
             >
+                <nav className="focus-activity-rail" aria-label="Workspace tools" style={{ color: chromeThemeConfig.ui.text }}>
+                    <button className={`focus-rail-button ${isExplorerOpen ? 'is-active' : ''}`} onClick={() => setIsExplorerOpen(!isExplorerOpen)} aria-pressed={isExplorerOpen} title="Files (Ctrl+B)">
+                        <FolderTree className="h-[18px] w-[18px]" aria-hidden="true" />
+                        <span className="sr-only">Files</span>
+                    </button>
+                    <button disabled={!TldrawBoard} className={`focus-rail-button ${activeTab === 'whiteboard' ? 'is-active is-collab' : ''}`} onClick={() => setActiveTab(activeTab === 'whiteboard' ? 'editor' : 'whiteboard')} aria-pressed={activeTab === 'whiteboard'} title={TldrawBoard ? 'Whiteboard' : 'Whiteboard is not enabled on this deployment'}>
+                        <PenTool className="h-[18px] w-[18px]" aria-hidden="true" />
+                        <span className="sr-only">Whiteboard</span>
+                    </button>
+                    <button className={`focus-rail-button ${isConsoleOpen ? 'is-active' : ''}`} onClick={() => setIsConsoleOpen(!isConsoleOpen)} aria-pressed={isConsoleOpen} title="Output (Ctrl+`)">
+                        <TerminalIcon className="h-[18px] w-[18px]" aria-hidden="true" />
+                        <span className="sr-only">Output</span>
+                    </button>
+                    <button className={`focus-rail-button ${isAiOpen ? 'is-active' : ''}`} onClick={() => setIsAiOpen(!isAiOpen)} aria-pressed={isAiOpen} title="Code assistant (Ctrl+L)">
+                        <Bot className="h-[18px] w-[18px]" aria-hidden="true" />
+                        <span className="sr-only">Code assistant</span>
+                    </button>
+                    <button className="focus-rail-button focus-rail-settings" onClick={() => setShowSettings(true)} title="Workspace settings">
+                        <Settings className="h-[18px] w-[18px]" aria-hidden="true" />
+                        <span className="sr-only">Workspace settings</span>
+                    </button>
+                </nav>
+
                 {/* File Explorer */}
                 <div
-                    className={`flex flex-col shrink-0 backdrop-blur-md relative z-20 overflow-hidden min-w-0 min-h-0 ${isResizing === 'explorer' ? '' : 'transition-all duration-300'} ${isSeparated ? 'rounded-2xl shadow-xl' : ''} ${isExplorerOpen ? 'absolute md:relative h-full shadow-2xl md:shadow-none' : ''}`}
+                    className={`focus-explorer relative z-20 flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden ${isResizing === 'explorer' ? '' : 'transition-opacity duration-200'} ${isExplorerOpen ? 'is-open' : 'is-closed'}`}
                     style={{
-                        display: 'flex', flexDirection: 'column', flexShrink: 0, zIndex: 20, overflow: 'hidden', position: isExplorerOpen ? undefined : undefined,
-                        width: isExplorerOpen ? `${explorerWidth}px` : '3.5rem',
-                        background: isSeparated ? currentThemeConfig.ui.panelBg : currentThemeConfig.ui.glass,
-                        borderColor: currentThemeConfig.ui.border,
-                        borderStyle: 'solid',
-                        borderWidth: isSeparated ? '1px' : '0 1px 0 0',
-                        borderRadius: isSeparated ? '16px' : '0',
-                        boxShadow: isSeparated ? '0 20px 60px rgba(0,0,0,0.3)' : 'none'
+                        width: isExplorerOpen ? `${explorerWidth}px` : '0px',
+                        background: chromeThemeConfig.ui.glass,
+                        borderColor: chromeThemeConfig.ui.border,
+                        color: chromeThemeConfig.ui.text,
                     }}
                 >
-                    <div className="h-10 flex items-center justify-between px-3 border-b shrink-0 bg-black/40" style={{ borderColor: currentThemeConfig.ui.border }}>
+                    <div className="focus-panel-header">
                         <div className={`flex items-center gap-2 overflow-hidden whitespace-nowrap transition-opacity duration-200 ${isExplorerOpen ? 'opacity-100' : 'opacity-0 w-0'}`}>
-                            <span className="text-[10px] font-bold uppercase tracking-widest opacity-50 pl-1">Explorer</span>
+                            <span className="pl-1 text-xs font-bold uppercase tracking-widest opacity-50">Explorer</span>
                         </div>
                         <div className="flex items-center gap-1">
                             {isExplorerOpen && (
                                 <>
-                                    <button onClick={() => createNewFile()} className="p-1.5 hover:bg-white/10 rounded-lg transition opacity-70 hover:opacity-100" title="New File"><Plus className="w-3.5 h-3.5" /></button>
-                                    <button onClick={() => createNewFolder()} className="p-1.5 hover:bg-white/10 rounded-lg transition opacity-70 hover:opacity-100" title="New Folder"><FolderPlus className="w-3.5 h-3.5" /></button>
+                                    <button onClick={() => createNewFile()} className="focus-icon-button" title="New File"><Plus className="w-3.5 h-3.5" /></button>
+                                    <button onClick={() => createNewFolder()} className="focus-icon-button" title="New Folder"><FolderPlus className="w-3.5 h-3.5" /></button>
                                 </>
                             )}
-                            <button onClick={() => setIsExplorerOpen(!isExplorerOpen)} className="p-1.5 hover:bg-white/10 rounded transition opacity-50 hover:opacity-100" title={isExplorerOpen ? "Collapse" : "Expand"}>
+                            <button onClick={() => setIsExplorerOpen(!isExplorerOpen)} className="focus-icon-button" title={isExplorerOpen ? "Collapse" : "Expand"}>
                                 {isExplorerOpen ? <PanelLeftClose className="w-3.5 h-3.5" /> : <PanelLeftOpen className="w-4 h-4" />}
                             </button>
                         </div>
                     </div>
-                    <div className={`flex-1 overflow-y-auto py-3 custom-scrollbar bg-black/20 transition-opacity duration-300 ${isExplorerOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`} style={{ overflowX: 'hidden' }}>
+                    <div className={`focus-explorer-tree custom-scrollbar flex-1 overflow-y-auto py-3 transition-opacity duration-200 ${isExplorerOpen ? 'opacity-100' : 'pointer-events-none opacity-0'}`} style={{ overflowX: 'hidden' }}>
                         <div className="w-full flex flex-col">
                             {[...files].sort((a, b) => (a.type === 'folder' && b.type !== 'folder' ? -1 : a.type !== 'folder' && b.type === 'folder' ? 1 : a.name.localeCompare(b.name))).map(file => (
                                 <FileTreeItem
@@ -598,7 +789,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
                                     activeFile={activePane === 'primary' ? activeFileId : (secondaryFileId || '')}
                                     onSelect={onFileSelect}
                                     onContextMenu={(e: React.MouseEvent, id: string, type: 'file' | 'folder') => setContextMenu({ x: e.clientX, y: e.clientY, fileId: id, nodeType: type })}
-                                    themeConfig={currentThemeConfig}
+                                    themeConfig={chromeThemeConfig}
                                     isRenaming={renamingFileId === file.id}
                                     onRename={handleRenameFile}
                                     onDragStart={handleDragStart}
@@ -608,43 +799,37 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
                             ))}
                         </div>
                     </div>
-                    {isExplorerOpen && (<div className="absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-blue-500/50 z-50 transition-colors" onMouseDown={(e) => { e.stopPropagation(); setIsResizing('explorer'); }} />)}
+                    {isExplorerOpen && (<div className="focus-resize-handle focus-resize-handle-x" onMouseDown={(e) => { e.stopPropagation(); setIsResizing('explorer'); }} />)}
                 </div>
 
                 {/* Main Content */}
                 <div
-                    className={`flex-1 flex flex-col min-w-0 relative ${isSeparated && isConsoleOpen ? 'gap-3' : ''}`}
-                    style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, position: 'relative', ...(isSeparated && isConsoleOpen ? { gap: '12px' } : {}) }}
+                    className="focus-workbench relative flex min-w-0 flex-1 flex-col"
                 >
                     {activeTab === 'editor' ? (
                         <>
-                            <div ref={editorsContainerRef} className={`flex-1 flex min-h-0 ${isSeparated ? 'gap-3' : ''}`} style={{ display: 'flex', flex: 1, minHeight: 0, ...(isSeparated ? { gap: '12px' } : {}) }}>
+                            <div ref={editorsContainerRef} className="focus-editors flex min-h-0 flex-1">
                                 {/* Primary Editor Pane */}
                                 <div
-                                    className={`flex flex-col min-h-0 min-w-0 relative transition-all duration-300 group overflow-hidden ${isSeparated ? 'rounded-2xl shadow-xl' : ''}`}
+                                    className={`focus-editor-pane group relative flex min-h-0 min-w-0 flex-col overflow-hidden ${activePane === 'primary' ? 'is-active' : ''}`}
                                     onClick={() => setActivePane('primary')}
                                     style={{
                                         flex: isSplit ? splitRatio : 1,
-                                        background: isSeparated ? currentThemeConfig.ui.panelBg : 'transparent',
+                                        background: currentThemeConfig.ui.panelBg,
                                         borderColor: currentThemeConfig.ui.border,
                                         borderStyle: 'solid',
-                                        borderWidth: isSeparated ? '1px' : (isSplit ? '0 1px 0 0' : '0px'),
-                                        borderRadius: isSeparated ? '16px' : '0',
-                                        opacity: activePane !== 'primary' && isSplit ? 0.6 : 1,
-                                        filter: activePane !== 'primary' && isSplit ? 'grayscale(0.5)' : 'none',
-                                        transform: activePane !== 'primary' && isSplit ? 'scale(0.98)' : 'scale(1)',
-                                        zIndex: activePane === 'primary' ? 10 : 0
+                                        borderWidth: isSplit ? '0 1px 0 0' : '0px',
                                     }}
                                 >
-                                    <div className="h-10 border-b flex items-center justify-between px-4 shrink-0 backdrop-blur-md transition-colors duration-300" style={{ background: activePane === 'primary' && isSplit ? `${currentThemeConfig.ui.accent}15` : currentThemeConfig.ui.glass, borderColor: currentThemeConfig.ui.border, borderTopWidth: '2px', borderTopColor: activePane === 'primary' && isSplit ? currentThemeConfig.ui.accent : 'transparent' }}>
+                                    <div className="focus-editor-tabbar" style={{ borderColor: currentThemeConfig.ui.border }}>
                                         <div className="flex items-center gap-2 text-sm font-bold opacity-90 tracking-tight">
                                             <FileText className="w-4 h-4" style={{ color: currentThemeConfig.ui.accent }} />
                                             {activeFile ? activeFile.name : 'No file selected'}
                                         </div>
                                         <div className="flex items-center gap-3">
-                                            <button onClick={(e) => { e.stopPropagation(); handleRunCode(activeFile); }} disabled={isRunning} className="flex items-center gap-2 px-4 py-1.5 rounded-lg text-[10px] font-bold text-white transition hover:scale-105 active:scale-95 disabled:opacity-50 shadow-[0_0_15px_rgba(34,197,94,0.4)] hover:shadow-[0_0_20px_rgba(34,197,94,0.6)]" style={{ background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)' }}>
+                                            <button onClick={(e) => { e.stopPropagation(); handleRunCode(activeFile); }} disabled={isRunning || !runnable || !runtime.available || !isSynced || hasPendingChanges} title={!runtime.available ? runtime.message : runnable ? 'Run' : runDisabledTitle} className="focus-run-button" style={{ backgroundColor: currentThemeConfig.ui.accent }}>
                                                 {isRunning ? <span className="animate-spin">⟳</span> : <Play className="w-3 h-3 fill-current" />}
-                                                Run Code
+                                                Run
                                             </button>
                                             {isSplit && (
                                                 <button onClick={(e) => { e.stopPropagation(); if (secondaryFileId) { setActiveFileId(secondaryFileId); setSecondaryFileId(null); } setIsSplit(false); setActivePane('primary'); }} className="p-1 hover:bg-white/10 rounded transition text-slate-400 hover:text-red-400" title="Close Pane">
@@ -653,7 +838,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
                                             )}
                                         </div>
                                     </div>
-                                    <div className="flex-1 relative min-h-0 overflow-hidden" style={{ backgroundColor: currentThemeConfig.ui.panelBg }}>
+                                     <div className="flex-1 relative min-h-0 overflow-hidden" style={{ backgroundColor: currentThemeConfig.ui.panelBg }}>
                                         {activeFile && activeFile.type === 'file' ? (
                                             <CodeMirrorEditor
                                                 language={activeFile.language || currentLanguage}
@@ -663,47 +848,43 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
                                                 fontSize={fontSize}
                                                 themeExtensions={currentThemeConfig.codemirror}
                                                 ytext={getYText(activeFileId)}
-                                                awareness={provider?.awareness}
+                                                awareness={provider?.awareness ?? undefined}
                                             />
                                         ) : (
                                             <div className="flex items-center justify-center h-full opacity-50 flex-col gap-4">
                                                 <Code2 className="w-16 h-16 opacity-20" />
                                                 <span className="font-medium">Select a file to start coding</span>
                                             </div>
-                                        )}
-                                    </div>
+                                             )}
+                                        <PresenceStrip participants={participants} currentUserId={user?.id} surface="editor" panelColor={currentThemeConfig.ui.panelBg} />
+                                     </div>
                                 </div>
 
                                 {/* Split Divider */}
-                                {isSplit && (<div className="w-1 cursor-col-resize hover:bg-blue-500/50 z-50 transition-colors bg-transparent flex-shrink-0" onMouseDown={(e) => { e.stopPropagation(); setIsResizing('split'); }} />)}
+                                {isSplit && (<div className="focus-resize-handle focus-split-handle" onMouseDown={(e) => { e.stopPropagation(); setIsResizing('split'); }} />)}
 
                                 {/* Secondary Editor Pane */}
                                 {isSplit && (
                                     <div
-                                        className={`flex flex-col min-h-0 min-w-0 relative transition-all duration-300 group overflow-hidden ${isSeparated ? 'rounded-2xl shadow-xl' : ''}`}
+                                        className={`focus-editor-pane group relative flex min-h-0 min-w-0 flex-col overflow-hidden ${activePane === 'secondary' ? 'is-active' : ''}`}
                                         onClick={() => setActivePane('secondary')}
                                         style={{
                                             flex: 1 - splitRatio,
-                                            background: isSeparated ? currentThemeConfig.ui.panelBg : 'transparent',
+                                            background: currentThemeConfig.ui.panelBg,
                                             borderColor: currentThemeConfig.ui.border,
                                             borderStyle: 'solid',
-                                            borderWidth: isSeparated ? '1px' : '0px',
-                                            borderRadius: isSeparated ? '16px' : '0',
-                                            opacity: activePane !== 'secondary' ? 0.6 : 1,
-                                            filter: activePane !== 'secondary' ? 'grayscale(0.5)' : 'none',
-                                            transform: activePane !== 'secondary' ? 'scale(0.98)' : 'scale(1)',
-                                            zIndex: activePane === 'secondary' ? 10 : 0
+                                            borderWidth: '0px',
                                         }}
                                     >
-                                        <div className="h-10 border-b flex items-center justify-between px-4 shrink-0 backdrop-blur-md transition-colors duration-300" style={{ background: activePane === 'secondary' ? `${currentThemeConfig.ui.accent}15` : currentThemeConfig.ui.glass, borderColor: currentThemeConfig.ui.border, borderTopWidth: '2px', borderTopColor: activePane === 'secondary' ? currentThemeConfig.ui.accent : 'transparent' }}>
+                                        <div className="focus-editor-tabbar" style={{ borderColor: currentThemeConfig.ui.border }}>
                                             <div className="flex items-center gap-2 text-sm font-bold opacity-90 tracking-tight">
                                                 <FileText className="w-4 h-4" style={{ color: currentThemeConfig.ui.accent }} />
                                                 {secondaryFile ? secondaryFile.name : 'No file selected'}
                                             </div>
                                             <div className="flex items-center gap-3">
-                                                <button onClick={(e) => { e.stopPropagation(); handleRunCode(secondaryFile); }} disabled={isRunning} className="flex items-center gap-2 px-4 py-1.5 rounded-lg text-[10px] font-bold text-white transition hover:scale-105 active:scale-95 disabled:opacity-50 shadow-[0_0_15px_rgba(34,197,94,0.4)] hover:shadow-[0_0_20px_rgba(34,197,94,0.6)]" style={{ background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)' }}>
+                                                <button onClick={(e) => { e.stopPropagation(); handleRunCode(secondaryFile); }} disabled={isRunning || !secondaryRunnable || !runtime.available || !isSynced || hasPendingChanges} title={secondaryRunnable ? 'Run' : runDisabledTitle} className="focus-run-button" style={{ backgroundColor: currentThemeConfig.ui.accent }}>
                                                     {isRunning ? <span className="animate-spin">⟳</span> : <Play className="w-3 h-3 fill-current" />}
-                                                    Run Code
+                                                    Run
                                                 </button>
                                                 <button onClick={(e) => { e.stopPropagation(); setIsSplit(false); setActivePane('primary'); setSecondaryFileId(null); }} className="p-1 hover:bg-white/10 rounded transition text-slate-400 hover:text-red-400" title="Close Pane">
                                                     <X className="w-3.5 h-3.5" />
@@ -719,7 +900,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
                                                     fontSize={fontSize}
                                                     themeExtensions={currentThemeConfig.codemirror}
                                                     ytext={secondaryFileId ? getYText(secondaryFileId) : undefined}
-                                                    awareness={provider?.awareness}
+                                                    awareness={provider?.awareness ?? undefined}
                                                 />
                                             ) : (
                                                 <div className="flex items-center justify-center h-full opacity-50 flex-col gap-4">
@@ -749,26 +930,43 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
 
                             {/* Floating console open button — only shown when FAB is disabled */}
                             {!fabEnabled && (
-                                <div className={`absolute z-50 transition-all duration-300 transform ${isAiOpen ? 'bottom-24' : 'bottom-6'} right-6 ${isConsoleOpen ? 'translate-y-20 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'}`}>
-                                    <button onClick={() => setIsConsoleOpen(true)} className="w-14 h-14 bg-black hover:bg-neutral-800 text-white rounded-full shadow-2xl flex items-center justify-center transition-transform hover:scale-110 active:scale-95 ring-4 ring-black/20" title="Open Output Console">
-                                        <TerminalIcon className="w-6 h-6" />
+                                <div className={`absolute bottom-5 right-5 z-50 transition duration-200 ${isConsoleOpen ? 'translate-y-3 opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'}`}>
+                                    <button onClick={() => setIsConsoleOpen(true)} className="focus-console-button" title="Open Output Console">
+                                        <TerminalIcon className="w-5 h-5" />
                                     </button>
                                 </div>
                             )}
                         </>
                     ) : (
-                        <div className={`flex-1 overflow-hidden relative ${isSeparated ? 'rounded-2xl border shadow-xl' : ''}`} style={{ background: isSeparated ? currentThemeConfig.ui.panelBg : 'transparent', borderColor: currentThemeConfig.ui.border }}>
-                            <TldrawBoard isDarkMode={theme !== 'Snow White'} />
+                        <div className="focus-whiteboard relative flex-1 overflow-hidden" style={{ background: currentThemeConfig.ui.panelBg, borderColor: currentThemeConfig.ui.border }}>
+                            <Suspense fallback={<div className="grid h-full place-items-center text-sm text-slate-400">Loading whiteboard...</div>}>
+                                {TldrawBoard ? <TldrawBoard
+                                    isDarkMode={theme !== 'Snow White'}
+                                    ydoc={ydoc}
+                                    isSynced={isSynced}
+                                    awareness={provider?.awareness ?? null}
+                                    user={user ? { id: user.id, name: user.name, avatar: user.avatar, color: myColor ?? '#8b67e8' } : null}
+                                /> : <p role="status" className="p-6">Whiteboard is not enabled on this deployment. Choose Editor to continue coding.</p>}
+                            </Suspense>
+                            <PresenceStrip participants={participants} currentUserId={user?.id} surface="whiteboard" panelColor={currentThemeConfig.ui.panelBg} />
                         </div>
                     )}
                 </div>
 
                 {/* AI Chat Panel */}
-                <AIChatPanel themeConfig={currentThemeConfig} isOpen={isAiOpen} onClose={() => setIsAiOpen(false)} user={user} roomType={mode} isSeparated={isSeparated} />
+                <AIChatPanel
+                    availability={runtime.status?.capabilities?.ai}
+                    themeConfig={chromeThemeConfig}
+                    isOpen={isAiOpen}
+                    onClose={() => setIsAiOpen(false)}
+                    isSeparated={isSeparated}
+                    language={currentLanguage}
+                    code={activeFile?.type === 'file' ? getYText(activeFile.id).toString() : ''}
+                />
             </div>
 
             {showStatusBar && activeTab === 'editor' && (
-                <div className="absolute bottom-0 left-0 right-0 z-30 flex h-7">
+                <div className="focus-status-wrap absolute z-30 flex">
                     <StatusBar
                         themeConfig={currentThemeConfig}
                         language={currentLanguage}
@@ -806,7 +1004,7 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
                     setTheme={setTheme}
                     fontSize={fontSize}
                     setFontSize={setFontSize}
-                    themeConfig={currentThemeConfig}
+                    themeConfig={chromeThemeConfig}
                     layoutMode={layoutMode}
                     setLayoutMode={setLayoutMode}
                     minimapEnabled={minimapEnabled}
@@ -825,14 +1023,17 @@ export const Workspace = ({ mode, sessionName, language, roomId }: { mode: RoomT
                     setToastSounds={setToastSounds}
                 />
             )}
-            {showInvite && <InviteModal onClose={() => setShowInvite(false)} themeConfig={currentThemeConfig} roomId={roomId} />}
+            {showInvite && <InviteModal onClose={() => setShowInvite(false)} themeConfig={chromeThemeConfig} roomId={roomId} />}
+            {joinRequests.length > 0 && (
+                <JoinApprovalModal key={joinRequests[0].userId} request={joinRequests[0]} onRespond={respondToJoinRequest} />
+            )}
             {contextMenu && (
                 <FileContextMenu
                     x={contextMenu.x}
                     y={contextMenu.y}
                     onClose={() => setContextMenu(null)}
                     onAction={handleFileAction}
-                    themeConfig={currentThemeConfig}
+                    themeConfig={chromeThemeConfig}
                     nodeType={contextMenu.nodeType}
                 />
             )}
