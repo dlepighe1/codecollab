@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { LocalLock, RedisLock, createLock } from '../lib/locks';
+import { LocalLock, RedisLock, createLock, waitForLocks } from '../lib/locks';
 import { InMemoryStore, RedisStore } from '../services/redis';
 
 // Minimal stand-in for the ioredis surface the lock uses. `set` honours NX/PX the
@@ -110,5 +110,35 @@ describe('createLock', () => {
 
     it('uses the Redis lock when the store is Redis', () => {
         expect(createLock(new RedisStore('redis://localhost:6379'))).toBeInstanceOf(RedisLock);
+    });
+});
+
+describe('waitForLocks', () => {
+    it('holds shutdown until the running task has released its lock', async () => {
+        const redis = fakeRedis();
+        const lock = new RedisLock(storeWith(redis));
+        let finish = () => {};
+        const task = lock.runExclusive('room-a', () => new Promise<void>((r) => { finish = r; }));
+        await vi.waitFor(() => expect(redis.keys.has('lock:room-a')).toBe(true));
+
+        let drained = false;
+        const waiting = waitForLocks(1_000).then((ok) => { drained = true; return ok; });
+        await new Promise((r) => setTimeout(r, 20));
+        expect(drained).toBe(false);
+
+        finish();
+        expect(await waiting).toBe(true);
+        expect(redis.keys.size).toBe(0);
+        await task;
+    });
+
+    it('gives up on a stuck task, and forgets one that failed', async () => {
+        const lock = new RedisLock(storeWith(fakeRedis()));
+        let fail = (_: Error) => {};
+        const task = lock.runExclusive('room-a', () => new Promise<void>((_, reject) => { fail = reject; }));
+        expect(await waitForLocks(20)).toBe(false);
+        await vi.waitFor(() => { fail(new Error('boom')); });
+        await expect(task).rejects.toThrow('boom');
+        expect(await waitForLocks(20)).toBe(true);
     });
 });

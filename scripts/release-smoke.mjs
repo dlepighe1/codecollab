@@ -58,6 +58,7 @@ async function join() {
         const timeout = setTimeout(() => reject(new Error('Room admission timed out')), 12000);
         socket.once('room-state', value => { clearTimeout(timeout); resolve(value); });
         socket.once('connect_error', error => { clearTimeout(timeout); reject(error); });
+        socket.once('join-denied', ({ reason }) => { clearTimeout(timeout); reject(new Error(`Room admission denied: ${reason}`)); });
     });
     socket.on('connect', () => socket.emit('join-room', { roomId: room, config: { language: 'javascript', name: 'Release check', type: 'Collab' } }));
     socket.connect(); await state;

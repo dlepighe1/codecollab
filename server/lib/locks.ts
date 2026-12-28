@@ -27,6 +27,29 @@ export class LocalLock implements Lock {
     }
 }
 
+// Every Redis-locked task in this process, from first attempt to release.
+const running = new Set<Promise<unknown>>();
+
+/**
+ * Wait for locked tasks to finish, for shutdown to call before it closes Redis. A lock
+ * whose holder loses Redis cannot be released and blocks its room until the TTL lapses,
+ * which is longer than a rejoining user waits. Returns false if time ran out.
+ */
+export async function waitForLocks(timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (running.size > 0) {
+        const left = deadline - Date.now();
+        if (left <= 0) return false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+            Promise.allSettled([...running]),
+            new Promise((resolve) => { timer = setTimeout(resolve, left); }),
+        ]);
+        clearTimeout(timer);
+    }
+    return true;
+}
+
 // Release only if we still own it: DEL on a lock whose TTL already lapsed would
 // free a lock a *different* instance is currently holding.
 const RELEASE_SCRIPT = `
@@ -56,6 +79,13 @@ export class RedisLock implements Lock {
     }
 
     async runExclusive<T>(key: string, task: () => Promise<T>): Promise<T> {
+        const work = this.runLocked(key, task);
+        running.add(work);
+        try { return await work; }
+        finally { running.delete(work); }
+    }
+
+    private async runLocked<T>(key: string, task: () => Promise<T>): Promise<T> {
         const redisKey = `lock:${key}`;
         const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
         const deadline = Date.now() + this.acquireTimeoutMs;

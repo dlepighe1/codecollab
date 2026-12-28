@@ -21,6 +21,7 @@ import { createCollabServer, flushAllDocuments, persistenceHealth, INSTANCE_ID, 
 import { createProfileRepo } from './services/profileRepo';
 import { createProfileRouter } from './profile/routes';
 import { createRateLimiter } from './lib/rateLimit';
+import { waitForLocks } from './lib/locks';
 import { clientIp, trustedProxyHops } from './lib/clientIp';
 import { createCapacityGate } from './lib/capacity';
 import { logger } from './lib/logger';
@@ -336,6 +337,8 @@ const shutdown = async (signal: string) => {
     }
     await execQueue.close().catch(() => { /* best effort */ });
     await hocuspocus.hooks('onDestroy', { instance: hocuspocus }).catch((err: unknown) => logger.warn({ err }, 'collaboration shutdown failed'));
+    // Someone who disconnected just before the shutdown may still be being marked absent.
+    if (!(await waitForLocks(6_000))) logger.warn('locked tasks still running at shutdown');
     if (store instanceof RedisStore) await store.close().catch(() => { /* best effort */ });
     // closeConnections() detaches documents but leaves the WebSockets open, and one open
     // socket would hold server.close() until the deadline above. Edits are saved by now.
