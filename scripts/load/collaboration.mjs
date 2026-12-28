@@ -3,7 +3,7 @@ import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/pro
 import WebSocket from 'ws';
 import * as Y from 'yjs';
 import Redis from 'ioredis';
-import { performance } from 'node:perf_hooks';
+import { performance, monitorEventLoopDelay } from 'node:perf_hooks';
 import { mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import net from 'node:net';
@@ -34,6 +34,9 @@ function event(socket, name, timeout = 20000) {
 }
 const clients = [], rooms = [], samples = { join: [], edit: [], board: [], awareness: [], reconnect: [] };
 const errors = [];
+const editRows = []; // one per edit seen by a peer, written to LOAD_SAMPLES
+const loopDelay = monitorEventLoopDelay({ resolution: 10 });
+let editingCpu, editingStarted;
 const run = `load-${Date.now().toString(36)}`;
 let redis;
 let proxy;
@@ -80,6 +83,8 @@ try {
   redis = new Redis(redisUrl);
   // Space authentication attempts so one local IP does not exhaust the unchanged limiter.
   for (let n = 0; n < users; n++) {
+    // Optional: joining is setup, so skip the per-IP connection limiter in the disposable Redis.
+    if (process.env.LOAD_RESET_HANDSHAKE === 'true') { const keys = await redis.keys('ratelimit:handshake:*'); if (keys.length) await redis.del(...keys); }
     const room = `${run}-${Math.floor(n / 4)}`;
     const id = `dev-${run}-${n}`;
     const client = { id, room, doc: new Y.Doc(), socket: io(base, { autoConnect: false,
@@ -100,6 +105,8 @@ try {
   // Keep a partial last room; exclude singleton rooms only from peer-latency sampling.
   for (const group of groups) group[0].doc.getText('file:main').insert(0, 'x'.repeat(seedBytes));
   await Promise.all(groups.map(group => until(() => group.every(c => snapshot(c.doc) === snapshot(group[0].doc)), 'large document seed')));
+  loopDelay.enable(); editingCpu = process.cpuUsage(); editingStarted = performance.now();
+  report.editingStartedAt = new Date().toISOString();
   for (let round = 0; round < rounds; round++) {
     await Promise.all(groups.filter(g => g.length > 1).map(async group => {
       // Concurrent writers per shared room; measure every change at every remote peer.
@@ -114,7 +121,9 @@ try {
         writer.provider.awareness.setLocalStateField('user', { id: writer.id, name: writer.id, color: '#ff0000', loadRound: round });
         await Promise.all(group.filter(c => c !== writer).map(async peer => {
           await until(() => peer.doc.getText('file:main').toString().includes(marker), 'remote edit');
-          samples.edit.push(performance.now() - start);
+          const ms = performance.now() - start;
+          samples.edit.push(ms);
+          editRows.push({ round, room: writer.room, writer: writer.id, peer: peer.id, ms: +ms.toFixed(2) });
           await until(() => peer.doc.getMap('tldraw').has(key), 'remote board creation');
           samples.board.push(performance.now() - start);
           await until(() => [...peer.provider.awareness.getStates().values()].some(s => s.user?.id === writer.id && s.user?.loadRound === round), 'remote awareness');
@@ -135,6 +144,12 @@ try {
     }));
     await pause(500);
   }
+  report.editingFinishedAt = new Date().toISOString();
+  const used = process.cpuUsage(editingCpu);
+  // A busy generator notices edits late, which inflates the measured delay.
+  report.generator = { cpuPercentOfOneCore: (used.user + used.system) / 10 / (performance.now() - editingStarted),
+    eventLoopP50Ms: loopDelay.percentile(50) / 1e6, eventLoopP95Ms: loopDelay.percentile(95) / 1e6, eventLoopMaxMs: loopDelay.max / 1e6 };
+  loopDelay.disable();
   await Promise.all(groups.map(group => until(() => group.every(c => snapshot(c.doc) === snapshot(group[0].doc)), 'final convergence')));
   report.checks.concurrentConvergence = true;
   // Offline edits must merge on reconnect. Socket.IO membership remains valid.
@@ -187,6 +202,7 @@ finally {
   await mkdir('test-results/load', { recursive: true });
   const file = process.env.LOAD_REPORT || `test-results/load/users-${users}-delay-${delay}.json`;
   await writeFile(file, JSON.stringify(report, null, 2));
+  if (process.env.LOAD_SAMPLES) await writeFile(process.env.LOAD_SAMPLES, editRows.map(row => JSON.stringify(row)).join('\n') + '\n');
   console.log(JSON.stringify(report, null, 2));
   if (!report.pass || !report.latencyTargetPassed) process.exitCode = 1;
 }

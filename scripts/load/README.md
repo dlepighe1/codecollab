@@ -72,6 +72,9 @@ for controlled packet-level latency, jitter and loss.
 
 `LOAD_ROUNDS` supports up to 3600 rounds for a soak. Actual duration depends on
 round completion time; use report duration rather than assuming 500 ms per round.
+`LOAD_SAMPLES` also writes every edit delay to a JSONL file. `LOAD_RESET_HANDSHAKE=true`
+resets the connection limiter in the disposable Redis, so `LOAD_ARRIVAL_MS` can be
+lowered (100 was used on December 28).
 `LOAD_REPORT` sets the JSON report path. Defaults are under `test-results/load/`.
 Nonzero exit status means correctness failed or edit p95 exceeded the proposed
 500 ms target. The target is configurable only by editing the test's policy.
